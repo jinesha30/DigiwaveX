@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import threading
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -39,8 +40,10 @@ def _get_api_key() -> str | None:
 
 try:  # pragma: no cover - SDK import time
     from google import genai
+    from google.genai.errors import APIError
 except ImportError as exc:  # pragma: no cover
     genai = None  # type: ignore[assignment]
+    APIError = None  # type: ignore[assignment,misc]
     _IMPORT_ERROR = exc
 else:
     _IMPORT_ERROR = None
@@ -48,6 +51,17 @@ else:
 
 class GeminiNotConfigured(Exception):
     """Raised when GEMINI_API_KEY is absent or empty."""
+
+
+def provider_error_status(exc: Exception) -> str:
+    """Format only known Gemini HTTP statuses, without logging the SDK payload."""
+    if APIError is not None and isinstance(exc, APIError):
+        try:
+            status = HTTPStatus(exc.code)
+        except (TypeError, ValueError):
+            return "unknown"
+        return f"{status.value} {status.phrase}"
+    return "unavailable"
 
 
 class GeminiClient:

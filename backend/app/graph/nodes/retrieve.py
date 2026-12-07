@@ -42,11 +42,9 @@ def _get_knowledge_base() -> KnowledgeBase:
     if _kb is None:
         with _kb_lock:
             if _kb is None:
-                _kb = KnowledgeBase.from_manifest()
-                try:
-                    _kb.add()
-                except Exception as exc:  # pragma: no cover
-                    log.warning("knowledge base bootstrap failed: %s", exc)
+                kb = KnowledgeBase.from_manifest()
+                kb.add()
+                _kb = kb
     return _kb
 
 
@@ -74,8 +72,19 @@ def retrieve(state: dict[str, Any]) -> dict[str, Any]:
     """Node 3: populate the knowledge section from ChromaDB."""
     query = state.get("query", "")
     intent = state.get("intent")
-    kb = _get_knowledge_base()
-    results = kb.retrieve(_topic_seed(query, intent), n_results=TOP_K)
+    circuit = state.get("circuit") or {}
+    experiment_id = (
+        (state.get("experiment") or {}).get("experiment_id")
+        or circuit.get("experiment_id")
+        or (circuit.get("engine_result") or {}).get("experiment_id")
+        or "line_coding"
+    )
+    seed = _topic_seed(query, intent)
+    try:
+        results = _get_knowledge_base().retrieve(seed, n_results=TOP_K, experiment_id=experiment_id)
+    except Exception as exc:
+        log.warning("knowledge retrieval failed exception=%s", type(exc).__name__)
+        results = []
 
     # Normalise ChromaDB hits into the state's RetrievedChunk shape.
     retrieved = []
@@ -91,7 +100,7 @@ def retrieve(state: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "knowledge": {
-            "query_used": _topic_seed(query, intent),
+            "query_used": seed,
             "retrieved": retrieved,
             "reranked": [],  # populated later by rerank.py
             "enough_evidence": bool(retrieved),

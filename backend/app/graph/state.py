@@ -337,8 +337,7 @@ class VerificationState(TypedDict, total=False):
     """0..1, set by score_confidence; verify_gate compares against
     CONFIDENCE_THRESHOLD."""
     retry_count: int
-    """Increments only when verify_gate loops back to generate; hard-capped
-    at MAX_RETRIES = 2. Read-then-write by the gate, its only writer."""
+    """Number of retry generations, incremented by generate after a failed check."""
 
 
 # ---------------------------------------------------------------------------

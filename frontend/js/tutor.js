@@ -128,8 +128,9 @@
       const confidence = data.confidence !== undefined ? Math.round(data.confidence * 100) : 99;
       const stage = data.stage || 'verified';
       const hintLevel = data.hintLevel || this.currentHintLevel || 1;
-      const isAM = data.isAM || (this.getAppState() && this.getAppState().experimentId === 'am_modulation');
-      const isSampling = data.isSampling || (this.getAppState() && this.getAppState().experimentId === 'sampling_theorem');
+      const experimentId = data.deterministicOracle?.experiment ?? data.experimentId ?? this.getAppState()?.experimentId;
+      const isAM = data.isAM || experimentId === 'am_modulation';
+      const isSampling = data.isSampling || experimentId === 'sampling_theorem';
 
       const levelTitles = isSampling ? {
         1: { title: 'Sampling Theorem — Level 1: Lab Guide & Socratic Inquiries', cls: 'lvl-1', badge: 'Guided Pedagogy' },
@@ -191,10 +192,16 @@
             </div>
           `;
         } else if (isAM) {
+          const pattern = o.pattern_desc;
+          const efficiencyPercent = o.efficiency_percent;
+          const graphical = o.m_graphical;
+          const trapezoidal = o.m_trapezoidal;
           groundTruthHtml = `
             <div class="ground-truth-box">
               <div class="ground-truth-title">&#x2714; Oracle Verified Ground Truth (PICT COM101N AM Engine)</div>
-              <div>Modulation Index: <strong>m = ${Number(o.m !== undefined ? o.m : 0.5).toFixed(2)}</strong> (${o.patternDesc || 'Trapezoid'}) | Carrier Power: <strong>${((o.Pc || 0.25)*1000).toFixed(1)} mW</strong> | Total Power: <strong>${((o.Pt || 0.28)*1000).toFixed(1)} mW</strong> | Efficiency: <strong>${Number(o.efficiency || 11.1).toFixed(1)}%</strong></div>
+              <div>Amplitude-ratio modulation index: <strong>m = ${Number(o.m).toFixed(2)}</strong> | X–Y pattern: <strong>${this.escapeHtml(pattern)}</strong></div>
+              <div>Graphical estimate (envelope): <strong>${Number(graphical).toFixed(1)}</strong> | Graphical estimate (X–Y): <strong>${Number(trapezoidal).toFixed(1)}</strong></div>
+              <div>Carrier Power: <strong>${(o.Pc * 1000).toFixed(2)} mW</strong> | Sideband Power: <strong>${(o.Psb * 1000).toFixed(2)} mW</strong> | Total Power: <strong>${(o.Pt * 1000).toFixed(2)} mW</strong> | Efficiency: <strong>${Number(efficiencyPercent).toFixed(2)}%</strong></div>
             </div>
           `;
         } else if (o.scheme) {
@@ -251,8 +258,8 @@
         };
       } else if (expId === 'am_modulation') {
         blockInputs = {
-          audio_gen: { frequency: appState.fm || 1000, amplitude: appState.Em || 2.5 },
-          rf_osc: { frequency: (appState.fc || 455000) / 1000, amplitude: appState.Ec || 5.0 },
+          audio_gen: { frequency: appState.fm || 1000, amplitude: appState.Em ?? 2.5 },
+          rf_osc: { frequency: (appState.fc || 455000) / 1000, amplitude: appState.Ec ?? 5.0 },
           balanced_mod: { rf_link: appState.rfLink || 'closed_dsbfc' },
         };
       } else {
@@ -281,6 +288,7 @@
           confidence: response.confidence,
           citations: response.citations,
           stage: response.stage,
+          experimentId: expId,
           deterministicOracle: response.deterministic_oracle,
         });
       } else {
@@ -1091,14 +1099,15 @@ ${references}`,
       const Ec = state.Ec !== undefined ? state.Ec : 5.0;
       const fc = state.fc !== undefined ? state.fc : 455000;
       const rfLink = state.rfLink || 'closed_dsbfc';
-      const amMetrics = window.DigiWaveOracle ? window.DigiWaveOracle.calculateAM({
+      const amMetrics = window.DigiWaveOracle.calculateAM({
         Em, fm, Ec, fc, rf_link: rfLink
-      }) : {
-        m: Em / Ec, Emax: Ec + Em, Emin: Math.max(0, Ec - Em),
-        L1: 2 * (Ec + Em), L2: 2 * Math.max(0, Ec - Em),
-        Pc: (Ec * Ec) / 100, Psb: (Em * Em) / 200, Pt: 0.25, efficiency: 11.1,
-        mGraphical: (Em / Ec), mTrapezoidal: (Em / Ec),
-        patternDesc: 'Trapezoid (Under-modulation)'
+      });
+      const deterministicOracle = {
+        ...amMetrics,
+        pattern_desc: amMetrics.patternDesc,
+        m_graphical: amMetrics.mGraphical,
+        m_trapezoidal: amMetrics.mTrapezoidal,
+        efficiency_percent: amMetrics.efficiency,
       };
 
       const m = amMetrics.m;
@@ -1151,7 +1160,7 @@ Observe active waveform on DSO. Switch between **Time Domain** and **Trapezoid (
             "Sigma AM Kit MODEL - COM101N Manual: AM/DSB/SSB Trainer",
           ],
           stage: "socratic_guide",
-          deterministicOracle: amMetrics,
+          deterministicOracle,
         };
       }
 
@@ -1202,7 +1211,7 @@ Observe active waveform on DSO. Switch between **Time Domain** and **Trapezoid (
             "Wayne Tomasi: Electronic Communications Systems (5th Ed), Pearson",
           ],
           stage: "diagnostic_clue",
-          deterministicOracle: amMetrics,
+          deterministicOracle,
         };
       }
 
@@ -1256,7 +1265,7 @@ This proves that the AM (DSB-FC) spectrum contains exactly 3 discrete frequency 
           "Kennedy & Davis: Electronic Communication Systems (4th Ed), McGraw-Hill",
         ],
         stage: "complete_solution",
-        deterministicOracle: amMetrics,
+        deterministicOracle,
       };
     }
 
