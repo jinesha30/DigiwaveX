@@ -34,37 +34,17 @@ from app.graph.nodes.router import router
 from app.graph.nodes.score_confidence import score_confidence
 from app.graph.nodes.verify import verify
 from app.graph.nodes.what_if import what_if
+from app.llm.client import provider_error_status
 
 log = logging.getLogger(__name__)
 
 
-def _is_fallback_draft(draft: str | None) -> bool:
-    """Return True when the LLM could not produce a real answer.
-
-    The generate node marks these drafts (its fallback text begins
-    "I couldn't load the tutor model..."). Verification and the retry loop
-    would otherwise loop forever on a draft that contains no circuit
-    claims, so we short-circuit straight to composition.
-    """
-    if not draft:
-        return True
-    return draft.startswith("I couldn't load the tutor model")
-
-
 def _verify_gate(state: AgentState) -> str:
-    """Conditional edge for the verify step.
-
-    Return the next node name. Only when verification failed, the draft is
-    not a fallback, AND the retry budget is not exhausted do we loop back to
-    generate.  Otherwise the pipeline advances to score_confidence.
-    """
+    """Retry a failed draft while the generation budget allows it."""
     verification = state.get("verification") or {}
     result = verification.get("verification") or {}
     retry_count = verification.get("retry_count", 0)
-    draft = (state.get("tutor") or {}).get("draft_answer")
-    if _is_fallback_draft(draft):
-        return "score_confidence"
-    if not result.get("passed", True) and retry_count < MAX_RETRIES:
+    if result.get("passed") is False and retry_count < MAX_RETRIES:
         return "generate"
     return "score_confidence"
 
@@ -82,7 +62,10 @@ def _run_node(name: str):
         try:
             result = globals()[name](state)
         except Exception as exc:  # noqa: BLE001
-            log.exception("node %s failed: %s", name, exc)
+            log.error(
+                "tutor graph node failed node=%s exception=%s provider_status=%s",
+                name, type(exc).__name__, provider_error_status(exc),
+            )
             raise
         circuit = state.get("circuit") or {}
         if isinstance(circuit, list):
@@ -129,11 +112,12 @@ def make_graph() -> StateGraph:
     graph.add_edge("diagnose", "retrieve")
     graph.add_edge("retrieve", "rerank")
 
-    # Conditional: concept questions pull knowledge straight to generate;
-    # wiring/diagnosis/hint questions go through... well, they all go to
-    # generate after rerank. The real branching is what-if and the verify
-    # loop, so keep it simple and deterministic.
-    graph.add_edge("rerank", "generate")
+    graph.add_conditional_edges(
+        "rerank",
+        lambda state: "what_if" if state.get("intent") == "what_if" else "generate",
+        {"what_if": "what_if", "generate": "generate"},
+    )
+    graph.add_edge("what_if", "generate")
 
     # The tutor's workflow (optional branches based on routing decision).
     graph.add_conditional_edges(
@@ -141,14 +125,10 @@ def make_graph() -> StateGraph:
         _tutor_branch,
         {
             "hint_escalate": "hint_escalate",
-            "what_if": "what_if",
             "verify": "verify",
-            "score_confidence": "score_confidence",
-            "compose": "compose",
         },
     )
     graph.add_edge("hint_escalate", "verify")
-    graph.add_edge("what_if", "verify")
 
     graph.add_conditional_edges(
         "verify",
@@ -174,8 +154,6 @@ def _tutor_branch(state: dict[str, Any]) -> str:
     intent = state.get("intent")
     if intent == "hint":
         return "hint_escalate"
-    if intent == "what_if":
-        return "what_if"
     # concept / diagnosis / general: verify the draft, then compose unless the
     # critic found a discrepancy.
     return "verify"

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -32,8 +33,10 @@ from pydantic import BaseModel, Field
 
 from app.experiments.engine import ExperimentNotFound, build_circuit_state
 from app.graph.graph import make_graph
+from app.graph.nodes.diagnose import diagnose
+from app.graph.oracle_facts import experiment_facts, render_experiment_values
 from app.graph.state import AgentState
-from app.llm.client import GeminiNotConfigured, is_gemini_configured
+from app.llm.client import GeminiNotConfigured, is_gemini_configured, provider_error_status
 from app.oracle.encoders import ENCODERS
 
 try:
@@ -289,6 +292,14 @@ class TutorResponse(BaseModel):
     error: str | None = None
 
 
+_AM_EXACT_VALUES = re.compile(
+    r"(?:what is the exact modulation index and x\s*[-–—]\s*y pattern"
+    r"|what are the exact (?P<amplitude_and_index>message amplitude and modulation index"
+    r"|modulation index and message amplitude)) for this circuit\??",
+    re.IGNORECASE,
+)
+
+
 @app.post(
     "/tutor",
     summary="Ask the AI tutor a question about a DigiWave X circuit",
@@ -314,33 +325,76 @@ async def post_tutor(payload: TutorRequest) -> TutorResponse:
         # surfaces the real messages.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    oracle = engine_result.get("oracle") or {}
+    wiring = engine_result.get("wiring_status") or {}
+    exact_values = _AM_EXACT_VALUES.fullmatch(payload.student_query.strip())
+    if (
+        oracle.get("experiment") == "am_modulation"
+        and wiring.get("valid") is True
+        and exact_values
+    ):
+        if exact_values.group("amplitude_and_index"):
+            values = f"Message amplitude: {oracle['Em']} V\nModulation index: m = {oracle['m']:.2f}"
+        else:
+            values = render_experiment_values(oracle)
+        diagnosis = diagnose({"circuit": {"engine_result": engine_result}})["circuit"]["diagnosis"]
+        return TutorResponse(
+            turn_id=uuid.uuid4().hex,
+            answer="Current circuit values\n\n" + values,
+            hint_level=0,
+            hint_text=None,
+            diagnosis_summary=diagnosis["summary"],
+            faults=diagnosis["faults"],
+            citations=[],
+            what_if=None,
+            confidence=1.0,
+            stage="observe",
+            next_action=None,
+            enough_evidence=True,
+            deterministic_oracle=oracle,
+            deterministic_wiring_status=wiring,
+        )
+
     # 2. If Gemini is not configured, fall back to the deterministic engine immediately
     #    without running the heavy LangGraph/RAG pipeline.
     if not is_gemini_configured():
-        return _tutor_fallback(payload, engine_result)
+        return _tutor_fallback(engine_result)
 
     # 3. Construct AgentState from the request + deterministic state.
     state = _build_agent_state(payload, engine_result)
 
     # 4. Run the LangGraph.
+    graph_stage = "compile"
     try:
         graph = make_graph()
+        graph_stage = "invoke"
         final_state = graph.invoke(state, config={"configurable": {"thread_id": uuid.uuid4().hex}})
     except GeminiNotConfigured as exc:
         # Graceful fallback for the tutorial path: the engine is still right,
         # and the student gets a clear message instead of a 500.
-        log.warning("tutor graph skipped: %s", exc)
-        return _tutor_fallback(payload, engine_result)
+        log.warning("tutor graph skipped stage=%s exception=%s", graph_stage, type(exc).__name__)
+        error = "Gemini is unavailable." if is_gemini_configured() else None
+        return _tutor_fallback(engine_result, error=error)
     except Exception as exc:  # noqa: BLE001
-        log.exception("tutor graph failed")
-        return _tutor_fallback(payload, engine_result, error=str(exc))
+        log.error(
+            "tutor graph failed stage=%s exception=%s provider_status=%s",
+            graph_stage, type(exc).__name__, provider_error_status(exc),
+        )
+        return _tutor_fallback(engine_result, error="Tutor graph failed.")
 
     # 5. Return the final response; attach the deterministic engine facts
     #    alongside so the frontend (and the student) can cross-check without
     #    trusting the LLM's numbers.
+    verification = final_state.get("verification") or {}
+    if (verification.get("verification") or {}).get("passed") is False:
+        attempts = 1 + verification.get("retry_count", 0)
+        return _tutor_fallback(
+            engine_result, error=f"Tutor answer failed verification after {attempts} attempts."
+        )
+
     final = final_state.get("final_response")
     if final is None:
-        return _tutor_fallback(payload, engine_result, error="Tutor produced no final response.")
+        return _tutor_fallback(engine_result, error="Tutor produced no final response.")
 
     return TutorResponse(
         turn_id=final.get("turn_id", uuid.uuid4().hex),
@@ -401,16 +455,10 @@ def _build_agent_state(request: TutorRequest, engine_result: dict[str, Any]) -> 
 
 
 def _tutor_fallback(
-    request: TutorRequest,
     engine_result: dict[str, Any],
     error: str | None = None,
 ) -> TutorResponse:
-    """Return a helpful fallback when Gemini is unavailable.
-
-    The deterministic engine is still the source of truth, so this response
-    is better than an empty one: it restates the circuit's ground truth and
-    points the student at the right explanation.
-    """
+    """Return deterministic circuit facts and explain why the tutor fell back."""
     probe = engine_result
     oracle = probe.get("oracle") or {}
     wiring = probe.get("wiring_status") or {}
@@ -425,41 +473,36 @@ def _tutor_fallback(
     missing = wiring.get("missing") or "none"
     unexpected = wiring.get("unexpected") or "none"
 
-    if oracle.get("experiment") == "sampling_theorem":
-        fm = oracle.get("fm", 1000.0)
-        fs = oracle.get("fs", 8000.0)
-        nyq = oracle.get("nyquist_rate", 2.0 * fm)
-        f_alias = oracle.get("f_alias", fm)
-        stype = oracle.get("sampling_type", "natural")
-        regime_desc = oracle.get("regime_desc", "")
-        summary_line = (
-            f"sampling_type={stype}, fm={fm:.0f} Hz, fs={fs:.0f} Hz, "
-            f"nyquist_rate={nyq:.0f} Hz, f_alias={f_alias:.0f} Hz ({regime_desc})"
-        )
+    diagnosis = {}
+    if experiment_facts(oracle):
+        diagnosis = diagnose({"circuit": {"engine_result": engine_result}})["circuit"]["diagnosis"]
+        summary_line = render_experiment_values(oracle) if circuit_valid else diagnosis["summary"]
+        diagnosis_summary = diagnosis["summary"]
     else:
         summary_line = f"scheme={scheme}, transitions={transitions}, dc_component={dc_str}, levels={levels}"
+        diagnosis_summary = (
+            f"Deterministic circuit: scheme={scheme}, transitions={transitions}, dc={dc_str}"
+            if scheme
+            else ("Healthy circuit" if circuit_valid else "Wiring fault detected")
+        )
 
+    reason = error or "GEMINI_API_KEY is not set"
+    explanation = error or f"{reason}."
     answer = (
-        f"I can't load the AI tutor right now because GEMINI_API_KEY is not configured. "
+        f"{explanation} "
         f"Here is what I can tell you deterministically from the engine:\n\n"
         f"Circuit: {'VALID' if circuit_valid else 'INVALID'}\n"
         f"Missing: {missing}\n"
         f"Unexpected: {unexpected}\n"
-        f"{summary_line}\n\n"
-        f"Ask me to explain any of these numbers, and I'll explain them in "
-        f"pedagogical terms the moment the API key is configured."
+        f"{summary_line}"
     )
     return TutorResponse(
         turn_id=uuid.uuid4().hex,
         answer=answer,
         hint_level=0,
         hint_text=None,
-        diagnosis_summary=(
-            f"Deterministic circuit: scheme={scheme}, transitions={transitions}, dc={dc_str}"
-            if scheme
-            else ("Healthy circuit" if circuit_valid else "Wiring fault detected")
-        ),
-        faults=[],
+        diagnosis_summary=diagnosis_summary,
+        faults=diagnosis.get("faults", []),
         citations=[],
         what_if=None,
         confidence=0.4,
@@ -468,5 +511,5 @@ def _tutor_fallback(
         enough_evidence=True,
         deterministic_oracle=oracle if oracle else None,
         deterministic_wiring_status=wiring if wiring else None,
-        error=error or ("GEMINI_API_KEY is not set" if not is_gemini_configured() else None),
+        error=reason,
     )

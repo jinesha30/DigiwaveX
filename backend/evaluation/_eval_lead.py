@@ -1,7 +1,4 @@
-"""evaluation/_eval_lead.py — self-contained evaluation runner entry point.
-
-Wraps eval_runner to run dataset evaluation end-to-end against the uvicorn server.
-"""
+"""Compatibility script for the in-process offline tutor benchmark."""
 
 from __future__ import annotations
 

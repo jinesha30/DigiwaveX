@@ -1,0 +1,70 @@
+{
+  "docs": [
+    {
+      "id": "modulation-index",
+      "experiment_id": "am_modulation",
+      "title": "AM modulation index",
+      "sections": [
+        {
+          "text": "For sinusoidal double-sideband full-carrier AM (DSB-FC), the modulation index is the ratio of the message peak amplitude to the carrier peak amplitude, Em/Ec. Below 100% modulation, the index can also be measured as the difference between the maximum and minimum envelope amplitudes divided by their sum.",
+          "tags": ["am", "modulation index"]
+        }
+      ]
+    },
+    {
+      "id": "overmodulation",
+      "experiment_id": "am_modulation",
+      "title": "AM overmodulation and trapezoids",
+      "sections": [
+        {
+          "text": "When the modulation index exceeds one, the signed envelope crosses zero and the carrier reverses phase. A diode envelope detector loses the sign of the envelope and recovers distorted audio. In X-Y mode, the AM trace changes from a trapezoid below 100% modulation to a triangle at 100%, then crosses into a bow-tie under overmodulation.",
+          "tags": ["am", "overmodulation", "envelope"]
+        }
+      ]
+    },
+    {
+      "id": "sidebands",
+      "experiment_id": "am_modulation",
+      "title": "AM spectrum and power",
+      "sections": [
+        {
+          "text": "A sinusoidal DSB-FC signal has a carrier at fc and sidebands at fc minus fm and fc plus fm. Its bandwidth is twice the message frequency. Both sidebands carry the message and together contain half the squared modulation index times the carrier power.",
+          "tags": ["am", "sidebands", "power"]
+        }
+      ]
+    },
+    {
+      "id": "nyquist-rate",
+      "experiment_id": "sampling_theorem",
+      "title": "Nyquist sampling rate and reconstruction",
+      "sections": [
+        {
+          "text": "The Nyquist rate is twice the highest frequency in a baseband message. Sampling creates spectral replicas spaced by the sampling rate. Sampling above the Nyquist rate leaves a gap for a reconstruction low-pass filter to pass the message band and reject images. At the Nyquist boundary the replicas touch, leaving no guard band.",
+          "tags": ["sampling", "nyquist", "reconstruction"]
+        }
+      ]
+    },
+    {
+      "id": "aliasing",
+      "experiment_id": "sampling_theorem",
+      "title": "Aliasing and frequency folding",
+      "sections": [
+        {
+          "text": "Below the Nyquist rate, spectral replicas overlap and a tone can appear at a different frequency. Fold the tone frequency into the interval from zero to half the sampling frequency by subtracting the nearest integer multiple of the sampling rate and taking the absolute value. Aliases already in the message band cannot be separated by a reconstruction filter.",
+          "tags": ["sampling", "aliasing", "frequency folding"]
+        }
+      ]
+    },
+    {
+      "id": "pam",
+      "experiment_id": "sampling_theorem",
+      "title": "Natural and flat-top PAM",
+      "sections": [
+        {
+          "text": "Natural pulse-amplitude modulation gates the continuous message, so pulse tops follow the message during the gate. Flat-top PAM holds the sampled value for a finite pulse width. The hold contributes a sinc-shaped frequency response that attenuates higher frequencies, an effect called aperture loss.",
+          "tags": ["sampling", "pam", "aperture"]
+        }
+      ]
+    }
+  ]
+}

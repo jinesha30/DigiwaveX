@@ -109,8 +109,9 @@ _CANONICAL_PORT_ALIASES = {
     # AM COM101N kit aliases
     ("kit", "audio_sine_out"): ("audio_gen", "sine_out"),
     ("kit", "sine_op"): ("audio_gen", "sine_out"),
-    ("kit", "rf_osc_out"): ("rf_osc", "rf_out"),
-    ("kit", "rf_op"): ("rf_osc", "rf_out"),
+    ("kit", "rf_osc_out"): ("rf_osc", "carrier_out"),
+    ("kit", "rf_op"): ("rf_osc", "carrier_out"),
+    ("rf_osc", "rf_out"): ("rf_osc", "carrier_out"),
     ("kit", "mod_ip"): ("balanced_mod", "mod_in"),
     ("kit", "carrier_ip"): ("balanced_mod", "carrier_in"),
     ("kit", "am_mod_out"): ("balanced_mod", "am_out"),
@@ -135,8 +136,13 @@ _CANONICAL_PORT_ALIASES = {
 }
 
 
-def _canonicalize_port(port: tuple[str, str]) -> tuple[str, str]:
+def _canonicalize_port(port: tuple[str, str], experiment_id: str) -> tuple[str, str]:
     """Resolve physical kit terminals to canonical block ports."""
+    if experiment_id == "am_modulation":
+        if port == ("scope", "ch1_in"):
+            return ("cro", "ch1_x")
+        if port in (("scope", "in"), ("scope", "ch2_in")):
+            return ("cro", "ch2_y")
     if port in _CANONICAL_PORT_ALIASES:
         return _CANONICAL_PORT_ALIASES[port]
     # Any Line Coding Section output acts as an encoder output signal
@@ -264,12 +270,14 @@ def _validate_wiring(
         for a, b in raw_present_pairs
     ) if raw_present_pairs else True
 
-    if is_pure_legacy:
+    experiment_id = experiment["id"]
+    if is_pure_legacy and experiment_id != "am_modulation":
         missing = sorted(required - raw_present_pairs)
         unexpected = sorted(raw_present_pairs - required)
     else:
         canonical_present_pairs = {
-            (_canonicalize_port(a), _canonicalize_port(b)) for a, b in raw_present_pairs
+            (_canonicalize_port(a, experiment_id), _canonicalize_port(b, experiment_id))
+            for a, b in raw_present_pairs
         }
         # On the physical trainer PCB, the 8-bit generator output is internally routed to the line encoder
         has_encoder_to_scope = any(
@@ -292,7 +300,7 @@ def _validate_wiring(
 
             # AM modulation taps
             (("audio_gen", "sine_out"), ("balanced_mod", "mod_in")),
-            (("rf_osc", "rf_out"), ("balanced_mod", "carrier_in")),
+            (("rf_osc", "carrier_out"), ("balanced_mod", "carrier_in")),
             (("balanced_mod", "am_out"), ("cro", "ch2_y")),
             (("audio_gen", "sine_out"), ("cro", "ch1_x")),
             (("balanced_mod", "am_out"), ("diode_detector", "am_in")),
@@ -341,7 +349,7 @@ def _build_oracle_result(experiment: dict[str, Any], blocks: dict[str, dict]) ->
             Em=float(normalized_args.get("Em", 2.0)),
             fm=float(normalized_args.get("fm", 1000.0)),
             Ec=float(normalized_args.get("Ec", 4.0)),
-            fc=float(normalized_args.get("fc", 455000.0)),
+            fc=1000.0 * float(normalized_args.get("fc", 455.0)),
             rf_link=str(normalized_args.get("rf_link", "closed_dsbfc")),
         )
 

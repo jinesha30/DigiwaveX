@@ -29,15 +29,12 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import threading
-import uuid
 from pathlib import Path
 from typing import Any
 
 try:  # pragma: no cover - optional dependency
     import chromadb
-    from chromadb.config import Settings
 except ImportError:  # pragma: no cover
     chromadb = None  # type: ignore[assignment]
 
@@ -346,7 +343,8 @@ DEFAULT_MANIFEST = {
 def _load_manifest(path: str | Path | None) -> dict[str, Any]:
     """Load the knowledge manifest from *path*, falling back to the bundled default."""
     if path is None:
-        return DEFAULT_MANIFEST
+        with Path(__file__).with_name("experiment_theory.json").open(encoding="utf-8") as fh:
+            return {"docs": [*DEFAULT_MANIFEST["docs"], *json.load(fh)["docs"]]}
     p = Path(path)
     if p.exists():
         with p.open(encoding="utf-8") as fh:
@@ -389,8 +387,13 @@ def _chunk_document(doc: dict[str, Any], chunk_size: int, overlap: int) -> list[
     def flush() -> None:
         nonlocal current, current_meta
         if current:
+            current_meta["experiment_id"] = doc.get("experiment_id", "line_coding")
             chunks.append(
-                {"chunk_id": f"{doc['id']}::{uuid.uuid4().hex[:8]}", "text": current, "metadata": _normalize_meta(dict(current_meta))}
+                {
+                    "chunk_id": f"{current_meta['experiment_id']}::{doc['id']}::{len(chunks)}",
+                    "text": current,
+                    "metadata": _normalize_meta(current_meta),
+                }
             )
         current = ""
         current_meta = {"source": doc["id"], "title": doc.get("title", ""), "heading": None, "tags": []}
@@ -398,6 +401,8 @@ def _chunk_document(doc: dict[str, Any], chunk_size: int, overlap: int) -> list[
     for section in doc.get("sections", []):
         heading = section.get("heading") or ""
         text = section.get("text") or ""
+        if heading and text:
+            current_meta.setdefault("headings", []).append(heading)
         # merge short headings into the following paragraph (carry tags along)
         short_heading = len(heading) < 40 and len(heading) > 0
         tags = [t for t in section.get("tags", []) if t]
@@ -424,10 +429,7 @@ def _chunk_document(doc: dict[str, Any], chunk_size: int, overlap: int) -> list[
             flush()
 
     # final flush for any remainder
-    if current:
-        chunks.append(
-            {"chunk_id": f"{doc['id']}::{uuid.uuid4().hex[:8]}", "text": current, "metadata": _normalize_meta(dict(current_meta))}
-        )
+    flush()
     return chunks
 
 
@@ -437,7 +439,7 @@ def build_documents(manifest: dict[str, Any] | None = None, chunk_size: int = 80
     Each chunk dict carries exactly what the retriever needs downstream:
     chunk_id, text, metadata. The deterministic offset is reproducible.
     """
-    manifest = manifest or DEFAULT_MANIFEST
+    manifest = manifest if manifest is not None else _load_manifest(None)
     docs: list[dict[str, Any]] = []
     for doc in manifest["docs"]:
         docs.extend(_chunk_document(doc, chunk_size, overlap))
@@ -455,7 +457,8 @@ class ChromaRetriever:
         self,
         *,
         client: Any | None = None,
-        collection_name: str = "digiwave_x_knowledge",
+        # Use a separate collection from legacy rows with random IDs.
+        collection_name: str = "digiwave_x_experiment_knowledge",
         persist_directory: str | None = None,
         embedder: Any | None = None,
         embed_kwargs: dict[str, Any] | None = None,
@@ -486,21 +489,8 @@ class ChromaRetriever:
             return self.client.get_or_create_collection(self.collection_name)
         if chromadb is None:
             raise RuntimeError("chromadb is required for ChromaRetriever")
-        if os.path.exists(self.persist_directory):
-            existing = chromadb.PersistentClient(
-                path=self.persist_directory,
-                settings=Settings(allow_reset=True),
-            )
-            try:
-                return existing.get_or_create_collection(self.collection_name)
-            except Exception:
-                existing.reset()
-                coll = existing.get_or_create_collection(self.collection_name)
-                existing.delete_collection(self.collection_name)
-                return existing.get_or_create_collection(self.collection_name)
         client = chromadb.PersistentClient(
             path=self.persist_directory,
-            settings=Settings(allow_reset=True),
         )
         return client.get_or_create_collection(self.collection_name)
 
@@ -514,7 +504,7 @@ class ChromaRetriever:
         texts = [c["text"] for c in chunks]
         metadatas = [c.get("metadata", {}) for c in chunks]
         embeddings = self.embedder_model.encode(texts, **self.embed_kwargs)
-        collection.add(
+        collection.upsert(
             ids=ids,
             embeddings=embeddings.tolist(),
             documents=texts,
@@ -522,7 +512,9 @@ class ChromaRetriever:
         )
         return len(chunks)
 
-    def query(self, query_text: str, *, n_results: int = 5) -> list[dict[str, Any]]:
+    def query(
+        self, query_text: str, *, n_results: int = 5, experiment_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Return the top `n_results` most relevant chunk dicts for *query_text*."""
         if not query_text.strip():
             return []
@@ -532,6 +524,7 @@ class ChromaRetriever:
         res = collection.query(
             query_embeddings=embedding.tolist(),
             n_results=n_results,
+            where={"experiment_id": experiment_id} if experiment_id else None,
         )
         results: list[dict[str, Any]] = []
         if res.get("documents"):
@@ -567,7 +560,7 @@ class KnowledgeBase:
         overlap: int = 80,
         retriever: ChromaRetriever | None = None,
     ) -> None:
-        self.manifest = manifest or DEFAULT_MANIFEST
+        self.manifest = manifest if manifest is not None else _load_manifest(None)
         self.chunk_size = chunk_size
         self.overlap = overlap
         self.retriever = retriever
@@ -594,10 +587,12 @@ class KnowledgeBase:
             return self.retriever.add(self.documents)
         return 0
 
-    def retrieve(self, query: str, n_results: int = 5) -> list[dict[str, Any]]:
+    def retrieve(
+        self, query: str, n_results: int = 5, *, experiment_id: str | None = None
+    ) -> list[dict[str, Any]]:
         if self.retriever is None:
             return []
-        return self.retriever.query(query, n_results=n_results)
+        return self.retriever.query(query, n_results=n_results, experiment_id=experiment_id)
 
     def count(self) -> int:
         return len(self.documents)
