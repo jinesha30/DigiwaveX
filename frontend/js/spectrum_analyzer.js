@@ -25,6 +25,8 @@
       this.isRunning = true;
 
       // Active Signal Data
+      this.signalType = 'digital'; // 'digital' or 'sampling'
+      this.samplingData = null;
       this.scheme = 'nrz';
       this.bits = [1, 0, 1, 1, 0, 0, 1, 0]; // 8-bit word default
       this.voltage = 1.0;
@@ -63,6 +65,7 @@
     }
 
     setSignal(scheme, bits, voltage = 1.0) {
+      this.signalType = 'digital';
       this.scheme = scheme || 'nrz';
       this.bits = bits && bits.length > 0 ? bits : [1, 0, 1, 1, 0, 0, 1, 0];
       this.voltage = voltage || 1.0;
@@ -70,10 +73,21 @@
       this.draw();
     }
 
+    setSamplingSignal(samplingData) {
+      this.signalType = 'sampling';
+      this.samplingData = samplingData;
+      this.computeSamplingSpectrum();
+      this.draw();
+    }
+
     setSpan(spanKhz) {
       this.spanKhz = spanKhz;
       this.centerFreqKhz = spanKhz / 2;
-      this.computeSpectra();
+      if (this.signalType === 'sampling') {
+        this.computeSamplingSpectrum();
+      } else {
+        this.computeSpectra();
+      }
       this.draw();
     }
 
@@ -225,6 +239,56 @@
       }
     }
 
+    computeSamplingSpectrum() {
+      this.theoreticalEnvelope = [];
+      this.fftSpectrum = [];
+      if (!this.samplingData) return;
+
+      const d = this.samplingData;
+      const startFreq = Math.max(0, this.centerFreqKhz - this.spanKhz / 2);
+      const stopFreq = this.centerFreqKhz + this.spanKhz / 2;
+      const numPoints = 300;
+      const df = (stopFreq - startFreq) / (numPoints - 1);
+      const lines = d.spectralLines || [];
+      const tauSec = (d.tauUs || 25) * 1e-6;
+      const sincFn = (x) => (Math.abs(x) < 1e-7 ? 1.0 : Math.sin(Math.PI * x) / (Math.PI * x));
+
+      let peakFreq = d.fm / 1000.0;
+      let peakDbm = -75.0;
+
+      for (let i = 0; i < numPoints; i++) {
+        const fKhz = startFreq + i * df;
+        const fHz = fKhz * 1000.0;
+
+        // Theoretical aperture envelope: sinc(f*tau) for flat-top / S&H, flat for natural
+        const envVal = d.samplingType === 'natural'
+          ? d.Ap * d.dutyCycle
+          : d.Ap * (d.samplingType === 'sample_hold' ? 1.0 : d.dutyCycle) * Math.abs(sincFn(fHz * tauSec));
+        const envDbm = Math.max(-85, Math.min(15, 20 * Math.log10(Math.max(1e-5, envVal)) + 10.0));
+        this.theoreticalEnvelope.push({ freq: fKhz, dbm: envDbm });
+
+        // Sum narrow RBW Gaussian peaks for each spectral component (fm and k*fs +/- fm)
+        let linearSum = 1e-9;
+        for (const line of lines) {
+          const fLineKhz = line.freq_hz / 1000.0;
+          const dist = fKhz - fLineKhz;
+          const rbw = Math.max(0.18, this.spanKhz * 0.006);
+          const contrib = line.amplitude * Math.exp(-(dist * dist) / (2 * rbw * rbw));
+          linearSum += contrib;
+        }
+        const dbm = Math.max(-85, Math.min(15, 20 * Math.log10(Math.max(1e-5, linearSum)) + 10.0));
+        this.fftSpectrum.push({ freq: fKhz, dbm });
+
+        if (dbm > peakDbm) {
+          peakDbm = dbm;
+          peakFreq = fKhz;
+        }
+      }
+
+      this.marker1.freqKhz = peakFreq;
+      this.marker1.powerDbm = peakDbm;
+    }
+
     startSweep() {
       const animate = () => {
         if (this.isRunning) {
@@ -326,34 +390,89 @@
       ctx.strokeStyle = 'rgba(16, 185, 129, 0.4)';
       ctx.strokeRect(marginL, marginT, gridW, gridH);
 
-      // Special Line at 10 KHz (Fundamental Clock Frequency)
-      const clockX = marginL + ((10.0 - startF) / spanF) * gridW;
-      if (clockX >= marginL && clockX <= w - marginR) {
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.moveTo(clockX, marginT);
-        ctx.lineTo(clockX, h - marginB);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = '8px "JetBrains Mono", monospace';
-        ctx.fillText('10k CLK', clockX, marginT + 10);
-      }
+      // Special Lines: Sampling Theorem vs Digital Line Coding
+      if (this.signalType === 'sampling' && this.samplingData) {
+        const d = this.samplingData;
+        // Shade LPF 3.4 kHz reconstruction passband
+        const lpfKhz = (d.lpfCutoff || 3400) / 1000.0;
+        const lpfX = marginL + Math.min(1, Math.max(0, (lpfKhz - startF) / spanF)) * gridW;
+        if (lpfX > marginL) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.09)';
+          ctx.fillRect(marginL, marginT, lpfX - marginL, gridH);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(lpfX, marginT);
+          ctx.lineTo(lpfX, h - marginB);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = '8px "JetBrains Mono", monospace';
+          ctx.fillText('LPF 3.4k', lpfX + 4, marginT + 10);
+        }
 
-      // Special Line at 20 KHz (2*Rb First Null for Manchester & RZ)
-      const nullX = marginL + ((20.0 - startF) / spanF) * gridW;
-      if (nullX >= marginL && nullX <= w - marginR) {
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.moveTo(nullX, marginT);
-        ctx.lineTo(nullX, h - marginB);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#f59e0b';
-        ctx.font = '8px "JetBrains Mono", monospace';
-        ctx.fillText('20k NULL', nullX, marginT + 10);
+        // Mark Sampling Frequency fs
+        const fsKhz = d.fs / 1000.0;
+        const fsX = marginL + ((fsKhz - startF) / spanF) * gridW;
+        if (fsX >= marginL && fsX <= w - marginR) {
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(fsX, marginT);
+          ctx.lineTo(fsX, h - marginB);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#facc15';
+          ctx.font = '8px "JetBrains Mono", monospace';
+          ctx.fillText(`fs=${fsKhz.toFixed(1)}k`, fsX + 3, marginT + 20);
+        }
+
+        // Highlight Aliasing Fold-Over Component when fs < 2*fm
+        if (d.isAliasing) {
+          const aliasKhz = d.fAlias / 1000.0;
+          const aliasX = marginL + ((aliasKhz - startF) / spanF) * gridW;
+          if (aliasX >= marginL && aliasX <= w - marginR) {
+            ctx.strokeStyle = '#fb7185';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(aliasX, marginT);
+            ctx.lineTo(aliasX, h - marginB);
+            ctx.stroke();
+            ctx.fillStyle = '#fb7185';
+            ctx.font = 'bold 9px "JetBrains Mono", monospace';
+            ctx.fillText(`ALIAS ${aliasKhz.toFixed(2)}k`, aliasX + 4, marginT + 32);
+          }
+        }
+      } else {
+        // Special Line at 10 KHz (Fundamental Clock Frequency)
+        const clockX = marginL + ((10.0 - startF) / spanF) * gridW;
+        if (clockX >= marginL && clockX <= w - marginR) {
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(clockX, marginT);
+          ctx.lineTo(clockX, h - marginB);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = '8px "JetBrains Mono", monospace';
+          ctx.fillText('10k CLK', clockX, marginT + 10);
+        }
+
+        // Special Line at 20 KHz (2*Rb First Null for Manchester & RZ)
+        const nullX = marginL + ((20.0 - startF) / spanF) * gridW;
+        if (nullX >= marginL && nullX <= w - marginR) {
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(nullX, marginT);
+          ctx.lineTo(nullX, h - marginB);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#f59e0b';
+          ctx.font = '8px "JetBrains Mono", monospace';
+          ctx.fillText('20k NULL', nullX, marginT + 10);
+        }
       }
 
       ctx.restore();
@@ -489,20 +608,30 @@
       ctx.fillStyle = '#38bdf8';
       ctx.fillText(`SIGMA RF-122L  SPAN: ${this.spanKhz.toFixed(1)} kHz  RBW: ${this.rbwKhz.toFixed(1)} kHz`, 48, 16);
 
-      // Top Right: Line Code & Word Clock
-      const schemeLabels = {
-        nrz: 'Polar NRZ',
-        nrz_unipolar: 'Unipolar NRZ',
-        rz_unipolar: 'Unipolar RZ',
-        bipolar_rz: 'Polar RZ',
-        ami: 'Bipolar NRZ (AMI)',
-        manchester: 'Bi-phase Manchester',
-      };
-      const label = schemeLabels[this.scheme.toLowerCase()] || this.scheme.toUpperCase();
+      if (this.signalType === 'sampling' && this.samplingData) {
+        const d = this.samplingData;
+        ctx.fillStyle = d.isAliasing ? '#fb7185' : '#34d399';
+        ctx.textAlign = 'right';
+        const statusStr = d.isAliasing
+          ? `ALIASING (f_alias=${(d.fAlias/1000).toFixed(2)} kHz)`
+          : 'NYQUIST OK';
+        ctx.fillText(`PAM ${d.samplingType.toUpperCase()} • fm=${(d.fm/1000).toFixed(1)}k • fs=${(d.fs/1000).toFixed(1)}k • ${statusStr}`, w - 18, 16);
+      } else {
+        // Top Right: Line Code & Word Clock
+        const schemeLabels = {
+          nrz: 'Polar NRZ',
+          nrz_unipolar: 'Unipolar NRZ',
+          rz_unipolar: 'Unipolar RZ',
+          bipolar_rz: 'Polar RZ',
+          ami: 'Bipolar NRZ (AMI)',
+          manchester: 'Bi-phase Manchester',
+        };
+        const label = schemeLabels[this.scheme.toLowerCase()] || this.scheme.toUpperCase();
 
-      ctx.fillStyle = '#34d399';
-      ctx.textAlign = 'right';
-      ctx.fillText(`F_CLK: 10.0 kHz  \u2022  ${label}`, w - 18, 16);
+        ctx.fillStyle = '#34d399';
+        ctx.textAlign = 'right';
+        ctx.fillText(`F_CLK: 10.0 kHz  \u2022  ${label}`, w - 18, 16);
+      }
 
       ctx.restore();
     }

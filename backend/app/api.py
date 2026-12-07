@@ -233,6 +233,31 @@ async def post_direct_am(payload: DirectAmRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class DirectSamplingRequest(BaseModel):
+    fm: float = Field(default=1000.0, description="Modulating signal frequency in Hz")
+    Am: float = Field(default=2.0, description="Modulating signal amplitude in Vpp")
+    fs: float = Field(default=8000.0, description="Sampling pulse frequency in Hz")
+    duty_cycle: float = Field(default=0.25, description="Gating pulse duty cycle (0.05 to 0.95)")
+    sampling_type: str = Field(default="natural", description="natural, flat_top, or sample_hold")
+    lpf_cutoff: float = Field(default=3400.0, description="Demodulator LPF cutoff frequency in Hz")
+
+
+@app.post("/api/sampling", summary="Direct calculation of Sampling Theorem, PAM waveforms, and aliasing")
+async def post_direct_sampling(payload: DirectSamplingRequest):
+    try:
+        from app.oracle.sampling import calculate_sampling
+        return calculate_sampling(
+            fm=payload.fm,
+            Am=payload.Am,
+            fs=payload.fs,
+            duty_cycle=payload.duty_cycle,
+            sampling_type=payload.sampling_type,
+            lpf_cutoff=payload.lpf_cutoff,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # --- NEW tutor boundary ---
 
 class TutorRequest(BaseModel):
@@ -400,13 +425,27 @@ def _tutor_fallback(
     missing = wiring.get("missing") or "none"
     unexpected = wiring.get("unexpected") or "none"
 
+    if oracle.get("experiment") == "sampling_theorem":
+        fm = oracle.get("fm", 1000.0)
+        fs = oracle.get("fs", 8000.0)
+        nyq = oracle.get("nyquist_rate", 2.0 * fm)
+        f_alias = oracle.get("f_alias", fm)
+        stype = oracle.get("sampling_type", "natural")
+        regime_desc = oracle.get("regime_desc", "")
+        summary_line = (
+            f"sampling_type={stype}, fm={fm:.0f} Hz, fs={fs:.0f} Hz, "
+            f"nyquist_rate={nyq:.0f} Hz, f_alias={f_alias:.0f} Hz ({regime_desc})"
+        )
+    else:
+        summary_line = f"scheme={scheme}, transitions={transitions}, dc_component={dc_str}, levels={levels}"
+
     answer = (
         f"I can't load the AI tutor right now because GEMINI_API_KEY is not configured. "
         f"Here is what I can tell you deterministically from the engine:\n\n"
         f"Circuit: {'VALID' if circuit_valid else 'INVALID'}\n"
         f"Missing: {missing}\n"
         f"Unexpected: {unexpected}\n"
-        f"scheme={scheme}, transitions={transitions}, dc_component={dc_str}, levels={levels}\n\n"
+        f"{summary_line}\n\n"
         f"Ask me to explain any of these numbers, and I'll explain them in "
         f"pedagogical terms the moment the API key is configured."
     )

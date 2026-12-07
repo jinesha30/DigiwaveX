@@ -27,7 +27,7 @@ CONCEPT_TABLE: list[tuple[str, list[str]]] = [
     ("what_if", ["what if", "what would happen if", "what happens if", "if i", "what would my", "hypothetial", "counterfactual"]),
     ("hint", ["hint", "give me a hint", "can you hint", "how do i fix", "clue", "nudge", "help me"]),
     ("diagnosis", ["wrong", "not working", "broken", "fault", "error", "miswired", "missing", "why is it", "why does it not", "why is my", "incorrect", "doesn't work", "not showing"]),
-    ("concept", ["what is", "how does", "explain", "why does", "what's", "how do", "what are", "what makes", "difference between", "line coding", "encoding", "waveform", "nrz", "manchester", "ami", "rz", "unipolar"]),
+    ("concept", ["what is", "how does", "explain", "why does", "what's", "how do", "what are", "what makes", "difference between", "line coding", "encoding", "waveform", "nrz", "manchester", "ami", "rz", "unipolar", "sampling", "nyquist", "aliasing", "flat top", "natural sampling", "pam", "aperture", "demodulator", "lpf"]),
     ("general", []),
 ]
 

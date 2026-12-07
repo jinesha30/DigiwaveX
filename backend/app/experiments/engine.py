@@ -34,6 +34,7 @@ from typing import Any
 
 from app.oracle.encoders import ENCODERS, encode
 from app.oracle.am_modulator import calculate_am
+from app.oracle.sampling import calculate_sampling
 
 # ---------------------------------------------------------------------------
 # Small deterministic helpers that the experiment JSON's "validation" fields
@@ -84,7 +85,8 @@ def _split_port_ref(port_ref: str) -> tuple[str, str]:
             port_ref.startswith("sw_") or port_ref.startswith("audio_") or
             port_ref.startswith("rf_") or port_ref.startswith("mod_") or
             port_ref.startswith("carrier_") or port_ref.startswith("am_") or
-            port_ref.startswith("det_") or port_ref.startswith("cro_")
+            port_ref.startswith("det_") or port_ref.startswith("cro_") or
+            port_ref.startswith("samp_")
         ):
             return "kit", port_ref
         raise ValueError(f"port ref {port_ref!r} must be <block>.<port>")
@@ -119,6 +121,17 @@ _CANONICAL_PORT_ALIASES = {
     ("cro", "ch2_in"): ("cro", "ch2_y"),
     ("cro", "ch1_x"): ("cro", "ch1_x"),
     ("cro", "ch2_y"): ("cro", "ch2_y"),
+
+    # Sampling Theorem PAM trainer kit aliases
+    ("kit", "samp_msg_out"): ("audio_gen", "msg_out"),
+    ("kit", "samp_pulse_out"): ("pulse_gen", "pulse_out"),
+    ("kit", "samp_mod_msg_in"): ("modulator", "msg_in"),
+    ("kit", "samp_mod_clk_in"): ("modulator", "clk_in"),
+    ("kit", "samp_nat_out"): ("modulator", "pam_out"),
+    ("kit", "samp_sh_out"): ("modulator", "pam_out"),
+    ("kit", "samp_flat_out"): ("modulator", "pam_out"),
+    ("kit", "samp_demod_in"): ("demodulator", "mod_in"),
+    ("kit", "samp_rec_out"): ("demodulator", "rec_out"),
 }
 
 
@@ -285,6 +298,19 @@ def _validate_wiring(
             (("balanced_mod", "am_out"), ("diode_detector", "am_in")),
             (("diode_detector", "det_out"), ("cro", "ch2_y")),
             (("balanced_mod", "am_out"), ("spectrum", "in")),
+
+            # Sampling Theorem taps
+            (("audio_gen", "msg_out"), ("modulator", "msg_in")),
+            (("pulse_gen", "pulse_out"), ("modulator", "clk_in")),
+            (("modulator", "pam_out"), ("scope", "in")),
+            (("audio_gen", "msg_out"), ("scope", "ch1_in")),
+            (("pulse_gen", "pulse_out"), ("scope", "ch1_in")),
+            (("pulse_gen", "pulse_out"), ("scope", "in")),
+            (("modulator", "pam_out"), ("demodulator", "mod_in")),
+            (("modulator", "pam_out"), ("spectrum", "in")),
+            (("demodulator", "rec_out"), ("scope", "in")),
+            (("demodulator", "rec_out"), ("decoder", "in")),
+            (("demodulator", "rec_out"), ("spectrum", "in")),
         }
         unexpected = sorted(canonical_present_pairs - required - allowed_taps)
 
@@ -319,10 +345,21 @@ def _build_oracle_result(experiment: dict[str, Any], blocks: dict[str, dict]) ->
             rf_link=str(normalized_args.get("rf_link", "closed_dsbfc")),
         )
 
-    # 2. Line Coding Oracle
+    # 2. Sampling Theorem & PAM Oracle
+    if function_name == "sampling_calculate":
+        return calculate_sampling(
+            fm=float(normalized_args.get("fm", 1000.0)),
+            Am=float(normalized_args.get("Am", 2.0)),
+            fs=float(normalized_args.get("fs", 8000.0)),
+            duty_cycle=float(normalized_args.get("duty_cycle", 0.25)),
+            sampling_type=str(normalized_args.get("sampling_type", "natural")),
+            lpf_cutoff=float(normalized_args.get("lpf_cutoff", 3400.0)),
+        )
+
+    # 3. Line Coding Oracle
     if function_name != "encode":
         raise ValueError(
-            f"oracle function {function_name!r} is not supported (available: encode, am_calculate)"
+            f"oracle function {function_name!r} is not supported (available: encode, am_calculate, sampling_calculate)"
         )
 
     # 'bits' from the JSON is a string like '10110'; normalize to a list

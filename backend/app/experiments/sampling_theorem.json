@@ -1,0 +1,163 @@
+{
+  "id": "sampling_theorem",
+  "title": "EXPT 2: Verification of Sampling Theorem, PAM (Natural & Flat-Top) & Aliasing Effect",
+  "objective": "Generate natural and flat-top sampled PAM signals, verify Nyquist sampling theorem (fs >= 2*fm), observe signal reconstruction via 3.4 kHz LPF, and observe aliasing effect when fs < 2*fm.",
+  "theory_tags": [
+    "Sampling Theorem",
+    "Nyquist Rate",
+    "Natural Sampling",
+    "Flat-Top Sampling",
+    "Sample and Hold",
+    "Aliasing",
+    "Aperture Effect",
+    "PAM Demodulation",
+    "LPF 3.4 kHz"
+  ],
+
+  "blocks": [
+    {
+      "id": "audio_gen",
+      "label": "Audio Generator (Message Signal)",
+      "position": { "x": 20, "y": 30 },
+      "ports": [
+        { "id": "msg_out", "type": "output", "signal": "message_signal" }
+      ],
+      "inputs": [
+        {
+          "id": "fm",
+          "label": "Message Frequency fm (Hz)",
+          "type": "number",
+          "default": 1000,
+          "min": 300,
+          "max": 3400,
+          "step": 100
+        },
+        {
+          "id": "Am",
+          "label": "Amplitude Adjust (0-5 Vpp)",
+          "type": "number",
+          "default": 2.0,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.25
+        }
+      ]
+    },
+    {
+      "id": "pulse_gen",
+      "label": "Gating Pulse Generator (SPG / PW)",
+      "position": { "x": 20, "y": 170 },
+      "ports": [
+        { "id": "pulse_out", "type": "output", "signal": "gating_pulse" }
+      ],
+      "inputs": [
+        {
+          "id": "fs",
+          "label": "Sampling Frequency fs (Hz)",
+          "type": "number",
+          "default": 8000,
+          "min": 2000,
+          "max": 32000,
+          "step": 250
+        },
+        {
+          "id": "duty_cycle",
+          "label": "Pulse Width Duty Cycle (tau/Ts)",
+          "type": "number",
+          "default": 0.25,
+          "min": 0.05,
+          "max": 0.9,
+          "step": 0.05
+        }
+      ]
+    },
+    {
+      "id": "modulator",
+      "label": "PAM Modulator (Natural / Sample & Hold / Flat-Top)",
+      "position": { "x": 300, "y": 70 },
+      "ports": [
+        { "id": "msg_in", "type": "input", "signal": "message_signal" },
+        { "id": "clk_in", "type": "input", "signal": "gating_pulse" },
+        { "id": "pam_out", "type": "output", "signal": "pam_waveform" }
+      ],
+      "inputs": [
+        {
+          "id": "sampling_type",
+          "label": "PAM Sampling Technique",
+          "type": "select",
+          "options": ["natural", "flat_top", "sample_hold"],
+          "default": "natural"
+        }
+      ]
+    },
+    {
+      "id": "demodulator",
+      "label": "PAM Demodulator (Low Pass Filter 3.4 kHz)",
+      "position": { "x": 560, "y": 70 },
+      "ports": [
+        { "id": "mod_in", "type": "input", "signal": "pam_waveform" },
+        { "id": "rec_out", "type": "output", "signal": "recovered_signal" }
+      ],
+      "inputs": [
+        {
+          "id": "lpf_cutoff",
+          "label": "LPF Cutoff Frequency (Hz)",
+          "type": "number",
+          "default": 3400,
+          "min": 500,
+          "max": 10000,
+          "step": 100
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "label": "Dual Channel DSO (60 MHz) & Spectrum",
+      "position": { "x": 800, "y": 70 },
+      "ports": [
+        { "id": "ch1_in", "type": "input", "signal": "message_signal" },
+        { "id": "in", "type": "input", "signal": "pam_waveform" }
+      ],
+      "display": "sampling_oscilloscope"
+    }
+  ],
+
+  "required_connections": [
+    { "from": "audio_gen.msg_out", "to": "modulator.msg_in" },
+    { "from": "pulse_gen.pulse_out", "to": "modulator.clk_in" },
+    { "from": "modulator.pam_out", "to": "scope.in" }
+  ],
+
+  "oracle": {
+    "function": "sampling_calculate",
+    "args": {
+      "fm": "audio_gen.fm",
+      "Am": "audio_gen.Am",
+      "fs": "pulse_gen.fs",
+      "duty_cycle": "pulse_gen.duty_cycle",
+      "sampling_type": "modulator.sampling_type",
+      "lpf_cutoff": "demodulator.lpf_cutoff"
+    }
+  },
+
+  "misconceptions": [
+    {
+      "id": "nyquist_aliasing",
+      "name": "Aliasing / Fold-over Error when fs < 2*fm",
+      "description": "Sampling below the Nyquist rate (fs < 2*fm) causes adjacent spectral replicas to overlap. High frequencies fold back as lower-frequency aliases f_alias = |fm - k*fs| that the 3.4 kHz LPF cannot separate from the baseband.",
+      "detect": "fs_below_nyquist"
+    },
+    {
+      "id": "aperture_effect_attenuation",
+      "name": "Aperture Effect Attenuation in Flat-Top PAM",
+      "description": "Holding each sample for finite pulse width tau multiplies the spectrum by sinc(f*tau), attenuating high-frequency components relative to ideal impulse or natural sampling.",
+      "detect": "aperture_sinc_rolloff"
+    },
+    {
+      "id": "natural_vs_flattop_confusion",
+      "name": "Natural vs Flat-Top PAM Envelope Confusion",
+      "description": "In Natural Sampling s(t) = c(t)*x(t), pulse tops follow the curved modulating sine wave. In Flat-Top Sampling s(t) = x_delta(t)*h(t), each pulse holds a constant flat amplitude for duration tau.",
+      "detect": "sampling_technique_mismatch"
+    }
+  ]
+}

@@ -120,25 +120,20 @@ def _diagnosis_summary(faults: list[dict[str, Any]], oracle: dict[str, Any] | No
     """
     if not faults:
         if oracle:
+            if oracle.get("experiment") == "sampling_theorem":
+                return (
+                    f"Healthy circuit: sampling_type={oracle.get('sampling_type')}, "
+                    f"fm={oracle.get('fm')}Hz, fs={oracle.get('fs')}Hz, "
+                    f"nyquist_rate={oracle.get('nyquist_rate')}Hz, aliasing={oracle.get('is_aliasing')}"
+                )
+            if oracle.get("experiment") == "am_modulation":
+                return f"Healthy circuit: AM DSB-FC m={oracle.get('m')}, pattern={oracle.get('pattern_type')}"
             scheme = oracle.get("scheme", "?")
             transitions = oracle.get("transitions")
             dc = oracle.get("dc_component")
             parts = [f"scheme={scheme}", f"transitions={transitions}"]
-            if dc is not None:
+            if isinstance(dc, (int, float)):
                 parts.append(f"dc={dc:.3f}")
             return "Healthy circuit: " + ", ".join(parts)
-        return "No faults detected in the current circuit."
-    return f"{len(faults)} fault(s) found: " + "; ".join(f["name"] for f in faults[:3])
-
-
-def _diagnosis_summary(faults: list[dict[str, Any]], oracle: dict[str, Any] | None) -> str:
-    """Compose a short, machine-readable summary of the diagnosis.
-
-    The generator expands this into pedagogy afterwards. This keeps the LLM
-    away from the circuit numbers entirely.
-    """
-    if not faults:
-        if oracle:
-            return f"Healthy circuit: scheme={oracle.get('scheme')}, transitions={oracle.get('transitions')}, dc={oracle.get('dc_component'):.3f}"
         return "No faults detected in the current circuit."
     return f"{len(faults)} fault(s) found: " + "; ".join(f["name"] for f in faults[:3])

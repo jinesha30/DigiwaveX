@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   
   <!-- Master Stylesheets -->
-  <link rel="stylesheet" href="css/style.css?v=18">
-  <link rel="stylesheet" href="css/tutor.css?v=18">
+  <link rel="stylesheet" href="css/style.css?v=20">
+  <link rel="stylesheet" href="css/tutor.css?v=20">
 </head>
 <body>
   <!-- Ambient Glow Orbs -->
@@ -41,6 +41,7 @@
           <select id="experimentSelect" class="experiment-select">
             <option value="line_coding" selected>EXPT 7: Line Codes &amp; Spectral Analysis (COM122N)</option>
             <option value="am_modulation">EXPT 1: AM (DSB-FC) Generation &amp; Trapezoid (COM101N)</option>
+            <option value="sampling_theorem">EXPT 2: Sampling Theorem, PAM &amp; Aliasing Effect</option>
           </select>
         </div>
 
@@ -669,6 +670,314 @@
 
           </div>
 
+          <!-- 1D. Authentic Physical Hardware Digital Twin (Analog Sampling & Reconstruction Board) -->
+          <div class="physical-trainer-chassis-sampling" id="physicalTrainerChassisSampling" style="display: none; flex-direction: column; width: 100%;">
+            <div class="physical-board-wrapper" style="width: 100%; max-width: 950px; aspect-ratio: 649 / 361; flex-shrink: 0;">
+              <img src="assets/sampling_pam_kit.png" class="physical-board-bg" alt="Analog Sampling and Reconstruction Board Layout Diagram (CN1)">
+
+              <div class="physical-hotspots-layer">
+                <!-- 1. AUDIO GENERATOR (Top-Left) -->
+                <div class="physical-jack jack-blue" data-port="samp_msg_out" style="left: 39.5%; top: 13.5%;" title="Audio Generator: Message Signal Output (300 Hz - 3.4 kHz, 0 - 5 Vpp)"></div>
+                <div class="physical-jack jack-green" data-port="samp_audio_gnd" style="left: 41.0%; top: 40.5%;" title="Audio Generator: GND"></div>
+                <div class="sampling-knob-hotspot" id="sampKnobP1" style="left: 14.5%; top: 32.0%;" title="P1: Amplitude Adjust (0 - 5V) — Use Am slider below or click to step"></div>
+                <div class="sampling-knob-hotspot" id="sampKnobP2" style="left: 30.8%; top: 30.5%;" title="P2: Frequency Adjust (300 Hz - 3.4 kHz) — Use fm slider below or click to step"></div>
+
+                <!-- 2. GATING PULSE GENERATOR (Bottom-Left) -->
+                <div class="physical-jack jack-yellow" data-port="samp_pulse_out" style="left: 40.5%; top: 56.5%;" title="Gating Pulse Generator: Gating Pulse Signal Output (2 kHz - 32 kHz TTL)"></div>
+                <div class="physical-jack jack-green" data-port="samp_pulse_gnd" style="left: 41.2%; top: 84.5%;" title="Gating Pulse Generator: GND"></div>
+                <div class="sampling-knob-hotspot" id="sampKnobP3" style="left: 14.0%; top: 77.0%;" title="P3: Frequency Adjust (2 kHz - 32 kHz) — Use fs slider below or click to step"></div>
+                <div class="sampling-knob-hotspot" id="sampKnobP4" style="left: 31.2%; top: 76.0%;" title="P4: Pulse Width Adjust — Use Duty Cycle slider below or click to step"></div>
+
+                <!-- 3. MODULATOR (Top-Right) -->
+                <div class="physical-jack jack-blue" data-port="samp_mod_msg_in" style="left: 53.8%; top: 14.5%;" title="Modulator: Message Signal Input (Patch from Audio Generator Message Signal)"></div>
+                <div class="physical-jack jack-yellow" data-port="samp_mod_clk_in" style="left: 53.8%; top: 28.5%;" title="Modulator: Gating Pulse Input (Patch from Gating Pulse Signal)"></div>
+                <div class="physical-jack jack-red" data-port="samp_nat_out" style="left: 84.0%; top: 10.0%;" title="Modulator: Natural Sampled Signal Output (Click to wire)"></div>
+                <div class="physical-jack jack-purple" data-port="samp_sh_out" style="left: 87.5%; top: 19.5%;" title="Modulator: Sample &amp; Hold Signal Output (Click to wire)"></div>
+                <div class="physical-jack jack-red" data-port="samp_flat_out" style="left: 84.5%; top: 28.5%;" title="Modulator: Flat Top Sampled Signal Output (Click to wire)"></div>
+                <div class="physical-jack jack-green" data-port="samp_mod_gnd" style="left: 88.0%; top: 38.5%;" title="Modulator: GND"></div>
+
+                <!-- 4. DEMODULATOR (Bottom-Right) -->
+                <div class="physical-jack jack-red" data-port="samp_demod_in" style="left: 54.0%; top: 58.0%;" title="Demodulator: Modulated Signal Input (3.4 kHz Low Pass Filter)"></div>
+                <div class="physical-jack jack-blue" data-port="samp_rec_out" style="left: 84.5%; top: 57.0%;" title="Demodulator: Recovered Signal Output"></div>
+                <div class="physical-jack jack-green" data-port="samp_demod_gnd" style="left: 88.5%; top: 82.0%;" title="Demodulator: GND"></div>
+              </div>
+            </div>
+
+            <!-- Calibration & Control Dashboard Under Sampling Board -->
+            <div class="am-calibration-dashboard" id="samplingCalibrationDashboard">
+              <div class="am-controls-row">
+                <!-- Audio Generator (P1 / P2) -->
+                <div class="am-control-group">
+                  <div class="am-group-header">
+                    <span class="am-group-title">&#127911; AUDIO GENERATOR (P1 / P2)</span>
+                    <span class="am-group-sub">x(t) = (A_m/2) sin(2&pi; f_m t)</span>
+                  </div>
+                  <div class="am-control-inputs">
+                    <div class="am-input-pair">
+                      <label for="sampAmpSlider">P1 AMPLITUDE (Am):</label>
+                      <input type="range" class="am-slider-control" id="sampAmpSlider" min="0.5" max="5.0" step="0.25" value="2.0">
+                      <span class="am-val-badge" id="sampAmpVal">2.00 Vpp</span>
+                    </div>
+                    <div class="am-input-pair">
+                      <label for="sampFmSlider">P2 MESSAGE FREQ (fm):</label>
+                      <input type="range" class="am-slider-control" id="sampFmSlider" min="300" max="3400" step="100" value="1000">
+                      <span class="am-val-badge" id="sampFmVal">1.00 kHz</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Gating Pulse Generator (P3 / P4) -->
+                <div class="am-control-group">
+                  <div class="am-group-header">
+                    <span class="am-group-title">&#9201; GATING PULSE GEN (P3 / P4)</span>
+                    <span class="am-group-sub">2 kHz - 32 kHz TTL &bull; Width &tau;</span>
+                  </div>
+                  <div class="am-control-inputs">
+                    <div class="am-input-pair">
+                      <label for="sampFsSlider">P3 SAMPLING FREQ (fs):</label>
+                      <input type="range" class="am-slider-control" id="sampFsSlider" min="2000" max="32000" step="250" value="8000">
+                      <span class="am-val-badge" id="sampFsVal">8.00 kHz</span>
+                    </div>
+                    <div class="am-input-pair">
+                      <label for="sampDutySlider">P4 PULSE WIDTH (&tau;/Ts):</label>
+                      <input type="range" class="am-slider-control" id="sampDutySlider" min="0.10" max="0.75" step="0.05" value="0.25">
+                      <span class="am-val-badge" id="sampDutyVal">25%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Modulator & Demodulator Selection -->
+                <div class="am-control-group">
+                  <div class="am-group-header">
+                    <span class="am-group-title">&#128260; PAM MODULATOR &amp; LPF (3.4 kHz)</span>
+                    <span class="am-group-sub">Natural &bull; Sample &amp; Hold &bull; Flat-Top</span>
+                  </div>
+                  <div class="am-control-inputs">
+                    <div class="am-input-pair">
+                      <label for="sampTypeSelect">SAMPLING TECHNIQUE:</label>
+                      <select id="sampTypeSelect" class="form-select am-select-mini">
+                        <option value="natural" selected>Natural Sampling (c(t)&middot;x(t))</option>
+                        <option value="flat_top">Flat-Top Sampling (x_&delta;(t)*h(t))</option>
+                        <option value="sample_hold">Sample &amp; Hold (Zero-Order)</option>
+                      </select>
+                    </div>
+                    <div class="am-input-pair">
+                      <label>NYQUIST &amp; LPF STATUS:</label>
+                      <span class="badge badge-green" id="sampNyquistBadge" style="font-size: 10px;">fs &ge; 2fm (Clean Reconstruction)</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Manual Experiments (1)-(4) Quick Presets -->
+              <div class="am-presets-bar">
+                <span class="am-preset-title">&#9889; MANUAL EXPT CASES:</span>
+                <div class="am-presets-buttons">
+                  <button class="am-preset-btn active" data-samp-preset="expt1_natural" id="presetSampExpt1" title="Expt (1): Natural Sampled PAM (fm = 1 kHz, 2 Vpp, fs = 8 kHz)">
+                    Expt 1: Natural PAM (1k / 8k)
+                  </button>
+                  <button class="am-preset-btn" data-samp-preset="expt2_nyquist" id="presetSampExpt2" title="Expt (2): Verify Nyquist Rate (fm = 2 kHz, fs = 4.5 kHz &gt; 4 kHz)">
+                    Expt 2: Nyquist Limit (2k / 4.5k)
+                  </button>
+                  <button class="am-preset-btn" data-samp-preset="expt3_aliasing" id="presetSampExpt3" title="Expt (3): Aliasing Effect (fm = 2 kHz, fs = 2.5 kHz &lt; 4 kHz -&gt; f_alias = 500 Hz)">
+                    Expt 3: Aliasing (2k / 2.5k)
+                  </button>
+                  <button class="am-preset-btn" data-samp-preset="expt4_flattop" id="presetSampExpt4" title="Expt (4): Flat-Top Sampled PAM &amp; Demodulation (fm = 1 kHz, fs = 8 kHz)">
+                    Expt 4: Flat-Top PAM (1k / 8k)
+                  </button>
+                </div>
+                <div class="am-live-summary" id="sampLiveReadout">
+                  Nyquist 2fm: <strong>2.00 kHz</strong> &bull; Ratio fs/fm: <strong>8.00x</strong> &bull; f_alias: <strong>1.00 kHz</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 1E. Schematic Block Diagram View for Sampling Theorem (Manual Block Diagrams 1 & 2) -->
+          <div class="circuit-blocks-grid-sampling" id="circuitBlocksGridSampling" style="display: none;">
+            <!-- Block 1: Modulating Audio Signal (AF) -->
+            <div class="circuit-block" id="schemSampAudio">
+              <div class="block-header">
+                <div class="block-title-group">
+                  <span class="block-tag">AF SOURCE</span>
+                  <span class="block-label">Modulating Audio Signal</span>
+                </div>
+                <span class="badge badge-cyan">300 Hz - 3.4 kHz</span>
+              </div>
+              <div class="block-body">
+                <div class="schematic-formula-box">
+                  <span class="formula-label">Baseband Signal x(t):</span>
+                  <code>x(t) = (A_m / 2) sin(2&pi; f_m t)</code>
+                </div>
+                <div class="schematic-diagram-wrap">
+                  <svg class="schematic-vector-svg" viewBox="0 0 240 80">
+                    <circle cx="55" cy="40" r="24" fill="rgba(56,189,248,0.08)" stroke="#38bdf8" stroke-width="2"/>
+                    <text x="55" y="44" fill="#38bdf8" font-size="11" font-weight="bold" text-anchor="middle">AF</text>
+                    <path d="M 105 40 Q 120 18 135 40 T 165 40" fill="none" stroke="#38bdf8" stroke-width="2.2"/>
+                    <line x1="79" y1="40" x2="100" y2="40" stroke="#38bdf8" stroke-width="2"/>
+                    <line x1="170" y1="40" x2="210" y2="40" stroke="#38bdf8" stroke-width="2"/>
+                    <circle cx="210" cy="40" r="4" fill="#38bdf8"/>
+                    <text x="195" y="28" fill="#38bdf8" font-size="8" font-family="monospace">MSG OUT</text>
+                  </svg>
+                </div>
+              </div>
+              <div class="ports-container">
+                <div class="port-item">
+                  <div class="banana-jack jack-blue" data-port="samp_msg_out" title="Message Signal Output"></div>
+                  <span class="port-label">MESSAGE OUT</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Block 2: Sampling Pulse Generator (SPG + PW) -->
+            <div class="circuit-block" id="schemSampPulse">
+              <div class="block-header">
+                <div class="block-title-group">
+                  <span class="block-tag">SPG / PW</span>
+                  <span class="block-label">Sampling Pulse Generator</span>
+                </div>
+                <span class="badge badge-yellow" style="color: #facc15; border-color: #facc15;">2 - 32 kHz TTL</span>
+              </div>
+              <div class="block-body">
+                <div class="schematic-formula-box">
+                  <span class="formula-label">Sampling Pulse Train c(t):</span>
+                  <code>f_s = 1 / T_s &ge; 2 f_m (Nyquist)</code>
+                </div>
+                <div class="schematic-diagram-wrap">
+                  <svg class="schematic-vector-svg" viewBox="0 0 240 80">
+                    <rect x="25" y="18" width="60" height="44" rx="4" fill="rgba(250,204,21,0.08)" stroke="#facc15" stroke-width="2"/>
+                    <text x="55" y="44" fill="#facc15" font-size="11" font-weight="bold" text-anchor="middle">SPG</text>
+                    <path d="M 105 55 L 115 55 L 115 25 L 130 25 L 130 55 L 145 55 L 145 25 L 160 25 L 160 55 L 175 55" fill="none" stroke="#facc15" stroke-width="2"/>
+                    <line x1="85" y1="40" x2="105" y2="40" stroke="#facc15" stroke-width="2"/>
+                    <line x1="175" y1="40" x2="210" y2="40" stroke="#facc15" stroke-width="2"/>
+                    <circle cx="210" cy="40" r="4" fill="#facc15"/>
+                  </svg>
+                </div>
+              </div>
+              <div class="ports-container">
+                <div class="port-item">
+                  <div class="banana-jack jack-yellow" data-port="samp_pulse_out" title="Gating Pulse Output"></div>
+                  <span class="port-label">GATING PULSE</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Block 3: Sampling Modulator (Switch & Sample-Hold) -->
+            <div class="circuit-block" id="schemSampMod">
+              <div class="block-header">
+                <div class="block-title-group">
+                  <span class="block-tag">MODULATOR</span>
+                  <span class="block-label">Natural &amp; Flat-Top Sampler</span>
+                </div>
+                <span class="badge badge-green">PAM Output</span>
+              </div>
+              <div class="block-body">
+                <div class="schematic-formula-box">
+                  <span class="formula-label">Natural / Flat-Top Equations:</span>
+                  <code>Natural: s(t) = c(t)&middot;x(t) | Flat: x_&delta;(t)*h(t)</code>
+                </div>
+                <div class="schematic-diagram-wrap">
+                  <svg class="schematic-vector-svg" viewBox="0 0 240 80">
+                    <rect x="70" y="18" width="90" height="44" rx="4" fill="rgba(16,185,129,0.08)" stroke="#10b981" stroke-width="2"/>
+                    <circle cx="95" cy="40" r="3" fill="#38bdf8"/>
+                    <line x1="95" y1="40" x2="132" y2="27" stroke="#34d399" stroke-width="2.5"/>
+                    <circle cx="135" cy="40" r="3" fill="#34d399"/>
+                    <line x1="20" y1="40" x2="95" y2="40" stroke="#38bdf8" stroke-width="2"/>
+                    <line x1="115" y1="76" x2="115" y2="62" stroke="#facc15" stroke-width="2"/>
+                    <line x1="135" y1="40" x2="210" y2="40" stroke="#ef4444" stroke-width="2"/>
+                    <text x="115" y="13" fill="#94a3b8" font-size="8" text-anchor="middle" font-family="monospace">SAMPLING SWITCH + S/H</text>
+                  </svg>
+                </div>
+              </div>
+              <div class="ports-container">
+                <div class="port-item">
+                  <div class="banana-jack jack-blue" data-port="samp_mod_msg_in" title="Message Input"></div>
+                  <span class="port-label">MSG IN</span>
+                </div>
+                <div class="port-item">
+                  <div class="banana-jack jack-yellow" data-port="samp_mod_clk_in" title="Gating Pulse Input"></div>
+                  <span class="port-label">CLK IN</span>
+                </div>
+                <div class="port-item">
+                  <div class="banana-jack jack-red" data-port="samp_nat_out" title="Natural Sampled Output"></div>
+                  <span class="port-label">NATURAL</span>
+                </div>
+                <div class="port-item">
+                  <div class="banana-jack jack-red" data-port="samp_flat_out" title="Flat-Top Sampled Output"></div>
+                  <span class="port-label">FLAT-TOP</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Block 4: Demodulator (Low Pass Filter 3.4 kHz) -->
+            <div class="circuit-block" id="schemSampDemod">
+              <div class="block-header">
+                <div class="block-title-group">
+                  <span class="block-tag">DEMODULATOR</span>
+                  <span class="block-label">Low Pass Filter (3.4 kHz)</span>
+                </div>
+                <span class="badge badge-cyan">Reconstruction</span>
+              </div>
+              <div class="block-body">
+                <div class="schematic-formula-box">
+                  <span class="formula-label">Reconstruction Condition:</span>
+                  <code>f_m &le; f_c (3.4 kHz) &lt; f_s - f_m</code>
+                </div>
+                <div class="schematic-diagram-wrap">
+                  <svg class="schematic-vector-svg" viewBox="0 0 240 80">
+                    <rect x="65" y="16" width="110" height="48" rx="4" fill="rgba(56,189,248,0.08)" stroke="#38bdf8" stroke-width="2"/>
+                    <text x="120" y="38" fill="#38bdf8" font-size="11" font-weight="bold" text-anchor="middle">LPF 3.4 kHz</text>
+                    <text x="120" y="54" fill="#94a3b8" font-size="8" text-anchor="middle">RECONSTRUCTION</text>
+                    <line x1="20" y1="40" x2="65" y2="40" stroke="#ef4444" stroke-width="2"/>
+                    <line x1="175" y1="40" x2="215" y2="40" stroke="#10b981" stroke-width="2"/>
+                  </svg>
+                </div>
+              </div>
+              <div class="ports-container">
+                <div class="port-item">
+                  <div class="banana-jack jack-red" data-port="samp_demod_in" title="Modulated Signal Input"></div>
+                  <span class="port-label">MOD IN</span>
+                </div>
+                <div class="port-item">
+                  <div class="banana-jack jack-blue" data-port="samp_rec_out" title="Recovered Audio Output"></div>
+                  <span class="port-label">RECOVERED</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Block 5: Dual Channel DSO (60 MHz) & Spectrum Analyzer -->
+            <div class="circuit-block" id="schemSampScope">
+              <div class="block-header">
+                <div class="block-title-group">
+                  <span class="block-tag">DSO &amp; FFT</span>
+                  <span class="block-label">Dual Channel DSO (60 MHz)</span>
+                </div>
+                <span class="badge badge-purple" style="color: #c084fc; border-color: #c084fc;">Time / Freq</span>
+              </div>
+              <div class="block-body">
+                <div class="schematic-formula-box">
+                  <span class="formula-label">Aliasing Fold-Over Rule:</span>
+                  <code>When f_s &lt; 2 f_m: f_alias = |f_m - k&middot;f_s|</code>
+                </div>
+                <div style="font-size: 10px; color: #94a3b8; font-family: monospace; line-height: 1.5; padding: 6px; background: rgba(15,23,42,0.6); border-radius: 4px;">
+                  &bull; CH1: Message Signal x(t) or Gating Clock<br>
+                  &bull; CH2: Natural PAM, Flat-Top PAM, or Recovered O/P<br>
+                  &bull; Frequency Domain: Observe replicas k&middot;f_s &plusmn; f_m &amp; Aliasing!
+                </div>
+              </div>
+              <div class="ports-container">
+                <div class="port-item">
+                  <div class="banana-jack jack-blue" data-port="scope.ch1_in" title="DSO CH1 Input"></div>
+                  <span class="port-label">DSO CH1</span>
+                </div>
+                <div class="port-item">
+                  <div class="banana-jack jack-red" data-port="scope.in" title="DSO CH2 Input"></div>
+                  <span class="port-label">DSO CH2</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- 2. Modular Circuit Blocks Grid (Schematic View of COM122N) -->
           <div class="circuit-blocks-grid" id="circuitBlocksGrid" style="display: none;">
             
@@ -1020,6 +1329,7 @@
             <button class="tab-btn active" data-tab="spectral">&#128202; Exp 2: Spectral Analysis</button>
             <button class="tab-btn" data-tab="decoding">&#128269; Exp 1: Line Coding &amp; Decoding</button>
             <button class="tab-btn" data-tab="am_table" id="tabBtnAmTable">&#128221; Exp 1: AM Observation &amp; Results</button>
+            <button class="tab-btn" data-tab="sampling_table" id="tabBtnSamplingTable" style="display: none;">&#128200; Sampling &amp; PAM Analysis</button>
             <button class="tab-btn" data-tab="whatif">&#9878; Counterfactual What-If</button>
             <button class="tab-btn" data-tab="misconceptions">&#9888; Misconceptions &amp; Faults</button>
             <button class="tab-btn" data-tab="dsss">&#128225; DSSS Spread Spectrum</button>
@@ -1306,6 +1616,127 @@
             </div>
 
           </div>
+
+          <!-- Tab 7: Sampling Theorem Observation & PAM Comparison -->
+          <div class="tab-content-panel" id="tab-sampling_table" style="display: none;">
+            <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 14px;">
+              <strong style="color: #38bdf8;">SAMPLING THEOREM &amp; PAM TECHNIQUES (NATURAL &amp; FLAT-TOP)</strong><br>
+              <strong>Verify Nyquist Theorem ($f_s \ge 2 f_m$), Signal Reconstruction via 3.4 kHz LPF, and Aliasing Effect ($f_{\text{alias}} = |f_m - k f_s|$).</strong>
+            </div>
+
+            <div style="margin-bottom: 18px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <h4 style="font-size: 12px; font-weight: 700; color: #facc15; margin: 0;">
+                  Observation Table: Nyquist Verification, Aliasing &amp; Aperture Roll-Off
+                </h4>
+                <button class="btn btn-primary btn-sm" id="btnRecordSampRow" style="font-size: 10px; padding: 3px 8px;">
+                  &#10010; Record Active Measurement
+                </button>
+              </div>
+              <div style="overflow-x: auto;">
+                <table class="manual-table">
+                  <thead>
+                    <tr>
+                      <th>Sr.</th>
+                      <th>Technique</th>
+                      <th>fm (kHz)</th>
+                      <th>Am (Vpp)</th>
+                      <th>fs (kHz)</th>
+                      <th>Nyquist (2fm)</th>
+                      <th>f_alias / Recovered</th>
+                      <th>Aperture Gain</th>
+                      <th>Regime / Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="samplingObservationTableBody">
+                    <tr class="active-row" style="background: rgba(56,189,248,0.1);">
+                      <td>1</td>
+                      <td>Natural PAM</td>
+                      <td>1.00 kHz</td>
+                      <td>2.00 Vpp</td>
+                      <td>8.00 kHz</td>
+                      <td>2.00 kHz</td>
+                      <td>1.00 kHz</td>
+                      <td>1.000 (0.0 dB)</td>
+                      <td><span class="badge badge-green">Oversampling (Clean)</span></td>
+                    </tr>
+                    <tr>
+                      <td>2</td>
+                      <td>Natural PAM</td>
+                      <td>2.00 kHz</td>
+                      <td>2.00 Vpp</td>
+                      <td>4.50 kHz</td>
+                      <td>4.00 kHz</td>
+                      <td>2.00 kHz</td>
+                      <td>1.000 (0.0 dB)</td>
+                      <td><span class="badge badge-green">Nyquist Satisfied</span></td>
+                    </tr>
+                    <tr>
+                      <td>3</td>
+                      <td>Natural PAM</td>
+                      <td>2.00 kHz</td>
+                      <td>2.00 Vpp</td>
+                      <td>2.50 kHz</td>
+                      <td>4.00 kHz</td>
+                      <td>0.50 kHz (Folded!)</td>
+                      <td>1.000 (0.0 dB)</td>
+                      <td><span class="badge badge-red">Aliasing Effect</span></td>
+                    </tr>
+                    <tr>
+                      <td>4</td>
+                      <td>Flat-Top PAM</td>
+                      <td>1.00 kHz</td>
+                      <td>2.00 Vpp</td>
+                      <td>8.00 kHz</td>
+                      <td>2.00 kHz</td>
+                      <td>1.00 kHz</td>
+                      <td>0.998 (-0.01 dB)</td>
+                      <td><span class="badge badge-cyan">Flat-Top &amp; LPF OK</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <h4 style="font-size: 12px; font-weight: 700; color: #34d399; margin: 0 0 8px 0;">
+                Comparison: Natural Sampling vs Flat-Top Sampling
+              </h4>
+              <div style="overflow-x: auto;">
+                <table class="manual-table">
+                  <thead>
+                    <tr>
+                      <th>Parameter</th>
+                      <th>Natural Sampling</th>
+                      <th>Flat-Top Sampling</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>Mathematical Model</strong></td>
+                      <td><code>s(t) = c(t) &middot; x(t)</code> (Multiplication)</td>
+                      <td><code>s(t) = x_&delta;(t) * h(t)</code> (Convolution / S&amp;H)</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Pulse Top Shape</strong></td>
+                      <td>Curved — tops follow modulating signal <code>x(t)</code></td>
+                      <td>Flat — constant amplitude held for duration <code>&tau;</code></td>
+                    </tr>
+                    <tr>
+                      <td><strong>Aperture Effect</strong></td>
+                      <td>None (no <code>sinc(f&tau;)</code> envelope distortion)</td>
+                      <td>Yes — attenuated by <code>sinc(f&tau;)</code> (equalizer needed for wide &tau;)</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Demodulation</strong></td>
+                      <td>3.4 kHz Low-Pass Filter recovers <code>x(t)</code> when <code>f_s &ge; 2f_m</code></td>
+                      <td>3.4 kHz Low-Pass Filter (+ aperture equalizer if needed)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </div>
 
       </section>
@@ -1391,6 +1822,7 @@
           <button class="manual-nav-btn" data-manual-tab="exp2">&#128202; Exp 2: Spectral Analysis</button>
           <button class="manual-nav-btn" data-manual-tab="theory">&#128218; Mathematical Derivations</button>
           <button class="manual-nav-btn" data-manual-tab="viva">&#128172; Viva Voce Q&amp;A</button>
+          <button class="manual-nav-btn" data-manual-tab="sampling">&#128225; Sampling Theorem Manual</button>
         </nav>
 
         <!-- Manual Body Contents -->
@@ -1545,6 +1977,22 @@
             </div>
           </div>
 
+          <!-- Tab 6: Sampling Theorem Lab Manual (Uploaded Manual) -->
+          <div class="manual-tab-content" id="manual-sampling" style="display: none;">
+            <h4 style="color: #38bdf8; margin-bottom: 8px;">SAMPLING THEOREM, PAM (NATURAL &amp; FLAT-TOP) &amp; ALIASING EFFECT</h4>
+            <div style="font-size: 12px; line-height: 1.6; color: #cbd5e1;">
+              <p><strong>Objective:</strong> (1) Generate natural sampled PAM signal &amp; demodulate it. (2) Verify Nyquist sampling theorem ($f_s \ge 2f_m$). (3) Understand &amp; observe the aliasing effect. (4) Generate flat-top sampled signal &amp; demodulate it.</p>
+              <p><strong>Apparatus:</strong> Sampling Theorem Trainer Model Kit (Analog Sampling &amp; Reconstruction Board), Dual Channel DSO (60 MHz), Patch Cords.</p>
+              <h5 style="color: #34d399; margin-top: 10px;">Procedure (Expts 1–4):</h5>
+              <ol style="margin-left: 20px; margin-bottom: 12px;">
+                <li><strong>Natural Sampling (Expt 1):</strong> Patch <code>Message Signal</code> to Modulator Input and DSO CH1 (2 Vpp, 1 kHz). Patch <code>Gating Pulse Signal</code> to Modulator Pulse Input (2–32 kHz TTL). Connect <code>Natural Sampled Signal</code> to DSO CH2 and to Demodulator <code>Modulated Signal</code> input, then observe <code>Recovered Signal</code> from the 3.4 kHz LPF.</li>
+                <li><strong>Verify Nyquist Theorem (Expt 2):</strong> Set $f_m = 2\text{ kHz}$, $2\text{ Vpp}$. Vary $f_s$ slowly from MAX down toward $2\text{ kHz}$ while observing original &amp; recovered sine waves. Clean recovery occurs for $f_s &gt; 4\text{ kHz}$ ($f_s \ge 2f_m$).</li>
+                <li><strong>Observe Aliasing Effect (Expt 3):</strong> With $f_m = 2\text{ kHz}$, set $f_s &lt; 4\text{ kHz}$ (e.g., $2.5\text{ kHz}$). Observe both time and frequency domains: the folded alias $f_{\text{alias}} = |f_m - k f_s|$ appears as a slowly varying waveform inside the LPF passband!</li>
+                <li><strong>Flat-Top Sampling &amp; Aperture Effect (Expt 4):</strong> Patch <code>Flat top Sampled Signal</code> to DSO CH2 and Demodulator input. Observe flat-topped pulses $s(t) = x_\delta(t) * h(t)$ and vary pulse width <code>P4</code> to inspect the aperture effect.</li>
+              </ol>
+            </div>
+          </div>
+
         </div>
       </div>
     </div>
@@ -1570,15 +2018,15 @@
   </div>
 
   <!-- JavaScript Modules -->
-  <script src="js/oracle.js?v=18"></script>
-  <script src="js/oscilloscope.js?v=18"></script>
-  <script src="js/spectrum_analyzer.js?v=18"></script>
-  <script src="js/workbench.js?v=18"></script>
-  <script src="js/api_client.js?v=18"></script>
-  <script src="js/misconceptions.js?v=18"></script>
-  <script src="js/tutor.js?v=18"></script>
-  <script src="js/judge_walkthrough.js?v=18"></script>
-  <script src="js/app.js?v=18"></script>
+  <script src="js/oracle.js?v=20"></script>
+  <script src="js/oscilloscope.js?v=20"></script>
+  <script src="js/spectrum_analyzer.js?v=20"></script>
+  <script src="js/workbench.js?v=20"></script>
+  <script src="js/api_client.js?v=20"></script>
+  <script src="js/misconceptions.js?v=20"></script>
+  <script src="js/tutor.js?v=20"></script>
+  <script src="js/judge_walkthrough.js?v=20"></script>
+  <script src="js/app.js?v=20"></script>
   <script>
     // Auto-refresh when tab gains focus if frontend was updated
     (function() {

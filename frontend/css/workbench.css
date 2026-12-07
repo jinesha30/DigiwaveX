@@ -1645,3 +1645,159 @@
   height: 80px;
   display: block;
 }
+
+/* ==========================================================================
+   EXPERIMENT 2: SAMPLING THEOREM & PAM TRAINER BOARD STYLES
+   ========================================================================== */
+.physical-trainer-chassis-sampling {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.physical-trainer-chassis-sampling .physical-board-wrapper {
+  position: relative;
+  width: 100%;
+  max-width: 950px;
+  min-width: 320px;
+  flex: 0 0 auto;
+  margin: 0 auto;
+  aspect-ratio: 649 / 361;
+  background: #0f172a;
+  border: 3px solid #334155;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7), inset 0 0 12px rgba(0, 0, 0, 0.15);
+  overflow: hidden;
+}
+
+.physical-trainer-chassis-sampling .physical-board-bg {
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  display: block;
+  user-select: none;
+}
+
+.physical-trainer-chassis-sampling .physical-jack {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.55) 30%, rgba(30, 41, 59, 0.85) 85%);
+  border: 2.5px solid #38bdf8;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 10;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.physical-trainer-chassis-sampling .physical-jack.jack-blue {
+  border-color: #0284c7;
+}
+
+.physical-trainer-chassis-sampling .physical-jack.jack-yellow {
+  border-color: #f59e0b;
+}
+
+.physical-trainer-chassis-sampling .physical-jack.jack-red {
+  border-color: #ef4444;
+}
+
+.physical-trainer-chassis-sampling .physical-jack.jack-green {
+  border-color: #10b981;
+}
+
+.physical-trainer-chassis-sampling .physical-jack.jack-purple {
+  border-color: #a855f7;
+}
+
+.physical-trainer-chassis-sampling .physical-jack:hover {
+  transform: translate(-50%, -50%) scale(1.22);
+  box-shadow: 0 0 12px #38bdf8, 0 2px 8px rgba(0, 0, 0, 0.65);
+}
+
+.physical-trainer-chassis-sampling .physical-jack.port-selected {
+  border-color: #facc15 !important;
+  box-shadow: 0 0 14px #facc15, 0 0 25px rgba(250, 204, 21, 0.8) !important;
+  animation: pulse-jack 1s infinite alternate;
+}
+
+.physical-trainer-chassis-sampling .physical-jack.port-active {
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+}
+
+.sampling-knob-hotspot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  cursor: pointer;
+  z-index: 9;
+  border: 2px dashed rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 42, 0.12);
+  transition: all 0.2s ease;
+}
+
+.sampling-knob-hotspot:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.5);
+}
+
+.circuit-blocks-grid-sampling {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .circuit-blocks-grid-sampling {
+    grid-template-columns: 1fr;
+  }
+}
+
+.circuit-blocks-grid-sampling .circuit-block {
+  background: #0b1120;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.circuit-blocks-grid-sampling .schematic-formula-box {
+  background: rgba(15, 23, 42, 0.7);
+  padding: 6px 10px;
+  border-radius: 4px;
+  border-left: 3px solid #38bdf8;
+  margin-bottom: 8px;
+}
+
+.circuit-blocks-grid-sampling .formula-label {
+  font-size: 9px;
+  color: #94a3b8;
+  font-weight: 600;
+  display: block;
+  margin-bottom: 2px;
+}
+
+.circuit-blocks-grid-sampling .schematic-formula-box code {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: #38bdf8;
+}
+
+.circuit-blocks-grid-sampling .schematic-diagram-wrap {
+  background: rgba(2, 6, 23, 0.6);
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}

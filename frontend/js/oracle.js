@@ -536,6 +536,178 @@
     };
   }
 
+  // --- 4. Sampling Theorem & PAM Oracle (Natural, Flat-Top, Sample & Hold) ---
+
+  function sincNorm(x) {
+    if (Math.abs(x) < 1e-9) return 1.0;
+    return Math.sin(Math.PI * x) / (Math.PI * x);
+  }
+
+  function calculateSampling({
+    fm = 1000.0,
+    Am = 2.0,
+    fs = 8000.0,
+    duty_cycle = 0.25,
+    sampling_type = 'natural',
+    lpf_cutoff = 3400.0,
+    numSamples = 800,
+  } = {}) {
+    fm = Math.max(100.0, Math.min(10000.0, Number(fm) || 1000.0));
+    Am = Math.max(0.0, Math.min(10.0, Number(Am) || 0.0));
+    fs = Math.max(500.0, Math.min(50000.0, Number(fs) || 8000.0));
+    duty_cycle = Math.max(0.05, Math.min(0.95, Number(duty_cycle) || 0.25));
+    lpf_cutoff = Math.max(500.0, Math.min(20000.0, Number(lpf_cutoff) || 3400.0));
+
+    const stype = ['natural', 'flat_top', 'sample_hold'].includes(sampling_type)
+      ? sampling_type
+      : 'natural';
+
+    const Ap = Am / 2.0; // Peak from Vpp
+    const Ts = 1.0 / fs;
+    const tau = duty_cycle * Ts;
+
+    const nyquistRate = 2.0 * fm;
+    const nyquistRatio = fs / fm;
+    const isAliasing = fs < nyquistRate;
+    const isCritical = Math.abs(fs - nyquistRate) <= 1.0;
+    const guardBandHz = Math.max(0.0, fs - nyquistRate);
+
+    let fAlias = fm;
+    let regime = 'oversampling';
+    let regimeDesc = `Nyquist Satisfied (fs = ${fs.toFixed(0)} Hz > 2fm = ${nyquistRate.toFixed(0)} Hz)`;
+
+    if (isAliasing) {
+      const kAlias = Math.round(fm / fs);
+      fAlias = Math.abs(fm - kAlias * fs);
+      regime = 'undersampling';
+      regimeDesc = `Aliasing! (fs = ${fs.toFixed(0)} Hz < 2fm = ${nyquistRate.toFixed(0)} Hz, f_alias = ${fAlias.toFixed(0)} Hz)`;
+    } else if (isCritical) {
+      regime = 'nyquist_critical';
+      regimeDesc = `Critical Nyquist Rate (fs = 2fm = ${nyquistRate.toFixed(0)} Hz)`;
+    }
+
+    const apertureTau = stype === 'sample_hold' ? Ts : tau;
+    const apertureGain = stype === 'natural' ? 1.0 : Math.abs(sincNorm(fm * apertureTau));
+    const apertureLossDb = apertureGain > 0 ? 20.0 * Math.log10(Math.max(1e-6, apertureGain)) : -120.0;
+
+    // 2 cycles of message signal
+    const tWindow = 2.0 / fm;
+    const dt = tWindow / numSamples;
+    const timePts = [];
+    const msgPts = [];
+    const pulsePts = [];
+    const natPts = [];
+    const flatPts = [];
+    const shPts = [];
+    const recPts = [];
+
+    for (let i = 0; i < numSamples; i++) {
+      const t = i * dt;
+      timePts.push(t);
+
+      const xT = Ap * Math.sin(2.0 * Math.PI * fm * t);
+      msgPts.push(xT);
+
+      const phaseInPeriod = (t % Ts) / Ts;
+      const gate = phaseInPeriod < duty_cycle ? 1.0 : 0.0;
+      pulsePts.push(5.0 * gate);
+
+      const nIdx = Math.floor(t / Ts);
+      const tSample = nIdx * Ts;
+      const xSample = Ap * Math.sin(2.0 * Math.PI * fm * tSample);
+
+      natPts.push(gate * xT);
+      flatPts.push(gate * xSample);
+      shPts.push(xSample);
+
+      let recT = 0.0;
+      if (Ap > 0.0) {
+        if (isAliasing) {
+          if (fAlias >= 1e-6 && fAlias <= lpf_cutoff * 1.15) {
+            const lpfAtt = 1.0 / Math.sqrt(1.0 + Math.pow(fAlias / lpf_cutoff, 6));
+            recT = Ap * apertureGain * lpfAtt * Math.sin(2.0 * Math.PI * fAlias * t);
+          }
+        } else {
+          const lpfAtt = 1.0 / Math.sqrt(1.0 + Math.pow(fm / lpf_cutoff, 6));
+          recT = Ap * apertureGain * lpfAtt * Math.sin(2.0 * Math.PI * fm * t);
+        }
+      }
+      recPts.push(recT);
+    }
+
+    // Spectral lines up to 45 kHz
+    const spectralLines = [];
+    const baseWeight = stype === 'sample_hold' ? 1.0 : duty_cycle;
+    const baseAmp = Ap * baseWeight * (stype === 'natural' ? 1.0 : Math.abs(sincNorm(fm * apertureTau)));
+    spectralLines.push({
+      freq_hz: fm,
+      amplitude: baseAmp,
+      dbm: 20.0 * Math.log10(Math.max(1e-5, baseAmp)) + 10.0,
+      kind: 'baseband',
+      label: `fm (${(fm / 1000).toFixed(2)} kHz)`,
+      is_alias: false,
+    });
+
+    for (let k = 1; k <= 5; k++) {
+      const center = k * fs;
+      const pulseWeight = stype === 'sample_hold' ? 1.0 : duty_cycle * Math.abs(sincNorm(k * duty_cycle));
+      for (const [sign, tag] of [[-1, 'LSB'], [1, 'USB']]) {
+        const fAbs = Math.abs(center + sign * fm);
+        if (fAbs > 45000.0) continue;
+        const envScale = stype === 'natural' ? 1.0 : Math.abs(sincNorm(fAbs * apertureTau));
+        const amp = stype === 'sample_hold'
+          ? Ap * Math.abs(sincNorm(fAbs * Ts))
+          : Ap * pulseWeight * envScale;
+        const isFoldedAlias = isAliasing && sign === -1 && fAbs <= lpf_cutoff && Math.abs(fAbs - fAlias) < 1.0;
+        spectralLines.push({
+          freq_hz: fAbs,
+          amplitude: amp,
+          dbm: 20.0 * Math.log10(Math.max(1e-5, amp)) + 10.0,
+          kind: isFoldedAlias ? 'alias' : `replica_k${k}_${tag.toLowerCase()}`,
+          label: isFoldedAlias
+            ? `ALIAS |${k}fs-fm| (${(fAbs / 1000).toFixed(2)} kHz)`
+            : `${k}fs${sign > 0 ? '+' : '-'}fm (${(fAbs / 1000).toFixed(1)} kHz)`,
+          is_alias: isFoldedAlias,
+        });
+      }
+    }
+
+    return {
+      experiment: 'sampling_theorem',
+      fm,
+      Am,
+      Ap,
+      fs,
+      dutyCycle: duty_cycle,
+      tauUs: tau * 1e6,
+      TsUs: Ts * 1e6,
+      samplingType: stype,
+      lpfCutoff: lpf_cutoff,
+      nyquistRate,
+      nyquistRatio,
+      isNyquistSatisfied: !isAliasing,
+      isAliasing,
+      isCritical,
+      fAlias,
+      guardBandHz,
+      regime,
+      regimeDesc,
+      apertureGain,
+      apertureLossDb,
+      spectralLines,
+      numSamples,
+      timeWaveform: {
+        t: timePts,
+        message: msgPts,
+        gatingPulse: pulsePts,
+        naturalPam: natPts,
+        flatTopPam: flatPts,
+        sampleHold: shPts,
+        recovered: recPts,
+      },
+    };
+  }
+
   window.DigiWaveOracle = {
     encode,
     decode,
@@ -545,6 +717,7 @@
     SPECTRAL_METRICS,
     runDSSS,
     calculateAM,
+    calculateSampling,
     ENCODERS,
   };
 })(window);

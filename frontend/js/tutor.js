@@ -129,8 +129,13 @@
       const stage = data.stage || 'verified';
       const hintLevel = data.hintLevel || this.currentHintLevel || 1;
       const isAM = data.isAM || (this.getAppState() && this.getAppState().experimentId === 'am_modulation');
+      const isSampling = data.isSampling || (this.getAppState() && this.getAppState().experimentId === 'sampling_theorem');
 
-      const levelTitles = isAM ? {
+      const levelTitles = isSampling ? {
+        1: { title: 'Sampling Theorem — Level 1: Lab Guide & Socratic Inquiries', cls: 'lvl-1', badge: 'Guided Pedagogy' },
+        2: { title: 'Sampling Theorem — Level 2: Diagnostic Clues & Nyquist Formulas', cls: 'lvl-2', badge: 'Analytical Clue' },
+        3: { title: 'Sampling Theorem — Level 3: Complete Solution & Comparison', cls: 'lvl-3', badge: 'Deterministic Solution' },
+      } : isAM ? {
         1: { title: 'PICT PCS Expt 1 — Level 1: Lab Guide & Socratic Inquiries (COM101N)', cls: 'lvl-1', badge: 'Guided Pedagogy' },
         2: { title: 'PICT PCS Expt 1 — Level 2: Diagnostic Clues & Analytical Formulas', cls: 'lvl-2', badge: 'Analytical Clue' },
         3: { title: 'PICT PCS Expt 1 — Level 3: Complete Solution & Observation Table', cls: 'lvl-3', badge: 'Deterministic Solution' },
@@ -173,14 +178,26 @@
       let groundTruthHtml = '';
       if (data.deterministicOracle) {
         const o = data.deterministicOracle;
-        if (isAM) {
+        if (isSampling || o.experiment === 'sampling_theorem') {
+          const fmVal = o.fm || 1000;
+          const fsVal = o.fs || 8000;
+          const nyqVal = o.nyquistRate !== undefined ? o.nyquistRate : (o.nyquist_rate || 2 * fmVal);
+          const fAliasVal = o.fAlias !== undefined ? o.fAlias : (o.f_alias || fmVal);
+          const aliasingFlag = o.isAliasing !== undefined ? o.isAliasing : o.is_aliasing;
+          groundTruthHtml = `
+            <div class="ground-truth-box">
+              <div class="ground-truth-title">&#x2714; Oracle Verified Ground Truth (Sampling Theorem Engine)</div>
+              <div>Technique: <strong>${this.escapeHtml((o.samplingType || o.sampling_type || 'natural').toUpperCase())}</strong> | fm: <strong>${(fmVal/1000).toFixed(2)} kHz</strong> | fs: <strong>${(fsVal/1000).toFixed(2)} kHz</strong> | Nyquist (2fm): <strong>${(nyqVal/1000).toFixed(2)} kHz</strong> | Status: <strong>${aliasingFlag ? `ALIASING (f_alias=${(fAliasVal/1000).toFixed(2)} kHz)` : 'Clean Reconstruction'}</strong></div>
+            </div>
+          `;
+        } else if (isAM) {
           groundTruthHtml = `
             <div class="ground-truth-box">
               <div class="ground-truth-title">&#x2714; Oracle Verified Ground Truth (PICT COM101N AM Engine)</div>
               <div>Modulation Index: <strong>m = ${Number(o.m !== undefined ? o.m : 0.5).toFixed(2)}</strong> (${o.patternDesc || 'Trapezoid'}) | Carrier Power: <strong>${((o.Pc || 0.25)*1000).toFixed(1)} mW</strong> | Total Power: <strong>${((o.Pt || 0.28)*1000).toFixed(1)} mW</strong> | Efficiency: <strong>${Number(o.efficiency || 11.1).toFixed(1)}%</strong></div>
             </div>
           `;
-        } else {
+        } else if (o.scheme) {
           groundTruthHtml = `
             <div class="ground-truth-box">
               <div class="ground-truth-title">&#x2714; Oracle Verified Ground Truth (PICT COM122L Lab Engine)</div>
@@ -223,23 +240,40 @@
       this.addUserMessage(text);
 
       const appState = this.getAppState();
-      const blockInputs = {
-        source: { bits: appState.bits.join('') },
-        encoder: { scheme: appState.scheme },
-        scope: { voltage: appState.voltage },
-      };
+      const expId = appState.experimentId || 'line_coding';
+      let blockInputs;
+      if (expId === 'sampling_theorem') {
+        blockInputs = {
+          audio_gen: { fm: appState.fmSamp || 1000, Am: appState.AmSamp || 2.0 },
+          pulse_gen: { fs: appState.fsSamp || 8000, duty_cycle: appState.dutySamp || 0.25 },
+          modulator: { sampling_type: appState.samplingType || 'natural' },
+          demodulator: { lpf_cutoff: appState.lpfCutoff || 3400 },
+        };
+      } else if (expId === 'am_modulation') {
+        blockInputs = {
+          audio_gen: { frequency: appState.fm || 1000, amplitude: appState.Em || 2.5 },
+          rf_osc: { frequency: (appState.fc || 455000) / 1000, amplitude: appState.Ec || 5.0 },
+          balanced_mod: { rf_link: appState.rfLink || 'closed_dsbfc' },
+        };
+      } else {
+        blockInputs = {
+          source: { bits: appState.bits.join('') },
+          encoder: { scheme: appState.scheme },
+          scope: { voltage: appState.voltage },
+        };
+      }
 
       // Try FastAPI backend if online
       let response = null;
       if (this.api && this.api.isOnline) {
         try {
-          response = await this.api.askTutor('line_coding', text, blockInputs, appState.connections);
+          response = await this.api.askTutor(expId, text, blockInputs, appState.connections);
         } catch (e) {
           response = null;
         }
       }
 
-      if (response && response.answer) {
+      if (response && response.answer && !response.answer.includes('GEMINI_API_KEY is not configured')) {
         this.addAIMessage({
           answer: response.answer,
           hintLevel: response.hint_level || this.currentHintLevel,
@@ -250,8 +284,10 @@
           deterministicOracle: response.deterministic_oracle,
         });
       } else {
-        // High quality client-side Socratic pedagogical engine grounded in PICT Lab Manual
-        const clientAnswer = this.generateSocraticResponse(text, appState, this.currentHintLevel);
+        // High quality client-side Socratic pedagogical engine grounded in Lab Manuals
+        const clientAnswer = expId === 'sampling_theorem'
+          ? this.generateSamplingSocraticResponse(text, appState, this.currentHintLevel)
+          : this.generateSocraticResponse(text, appState, this.currentHintLevel);
         this.addAIMessage(clientAnswer);
       }
     }
@@ -260,6 +296,9 @@
      * Generate structured content directly when student toggles Lvl 1 / Lvl 2 / Lvl 3.
      */
     generateLevelContent(state, level) {
+      if (state.experimentId === 'sampling_theorem') {
+        return this.generateSamplingLevelContent(state, level);
+      }
       if (state.experimentId === 'am_modulation') {
         return this.generateAMLevelContent(state, level);
       }
@@ -910,6 +949,140 @@ ${references}`,
       // 6. Line breaks
       text = text.replace(/\n\n/g, '<br><br>').replace(/\n/g, '<br>');
       return text;
+    }
+
+    generateSamplingLevelContent(state, level) {
+      const fm = state.fmSamp || 1000;
+      const Am = state.AmSamp !== undefined ? state.AmSamp : 2.0;
+      const fs = state.fsSamp || 8000;
+      const duty = state.dutySamp || 0.25;
+      const stype = state.samplingType || 'natural';
+      const s = window.DigiWaveOracle ? window.DigiWaveOracle.calculateSampling({
+        fm, Am, fs, duty_cycle: duty, sampling_type: stype, lpf_cutoff: state.lpfCutoff || 3400
+      }) : {
+        fm, Am, fs, nyquistRate: 2 * fm, isAliasing: fs < 2 * fm, fAlias: fm, apertureGain: 1.0, apertureLossDb: 0.0
+      };
+
+      if (level === 1) {
+        return {
+          answer: `### 📘 SAMPLING THEOREM & PAM TECHNIQUES (NATURAL & FLAT-TOP)
+**TITLE:** Verify Sampling Theorem, generate PAM techniques (Flat-top & Natural sampling), observe reconstruction of original signal, and Aliasing effect in frequency domain.
+
+- **Objectives:**
+  1. Generate natural sampled PAM signal & demodulate it via 3.4 kHz LPF.
+  2. Verify Nyquist Sampling Theorem ($f_s \\ge 2f_m$).
+  3. Understand & observe the Aliasing effect ($f_s < 2f_m$).
+  4. Generate Flat-top sampled signal & demodulate it.
+
+---
+#### 🧪 Practical Wiring (Connection Diagram CN1)
+1. **Audio Generator &rarr; Modulator:** Patch \`Message Signal\` to Modulator input (set $f_m = ${(fm/1000).toFixed(2)}\\text{ kHz}$, $A_m = ${Am.toFixed(2)}\\text{ V}_{pp}$).
+2. **Gating Pulse Gen &rarr; Modulator:** Patch \`Gating Pulse Signal\` to Modulator pulse input ($f_s = ${(fs/1000).toFixed(2)}\\text{ kHz}$, duty = ${Math.round(duty*100)}\\%$).
+3. **Modulator &rarr; DSO &amp; Demodulator:** Patch \`Natural Sampled Signal\` or \`Flat top Sampled Signal\` to DSO CH2 and Demodulator \`Modulated Signal\` input, then observe \`Recovered Signal\`.
+
+---
+#### 🔍 Socratic Guided Inquiries
+1. **Nyquist Criterion:** Your active message is $f_m = ${(fm/1000).toFixed(2)}\\text{ kHz}$ (Nyquist rate $2f_m = ${(s.nyquistRate/1000).toFixed(2)}\\text{ kHz}$). Is your current $f_s = ${(fs/1000).toFixed(2)}\\text{ kHz}$ above or below Nyquist?
+2. **Natural vs Flat-Top Tops:** Compare the pulse tops in \`Natural Sampled Signal\` vs \`Flat top Sampled Signal\` on the DSO—why do natural pulses curve along $x(t)$ while flat-top pulses stay horizontal?
+3. **Aliasing Test:** Set $f_m = 2\\text{ kHz}$ and lower $f_s$ below $4\\text{ kHz}$ (e.g. $2.5\\text{ kHz}$), then inspect **Split View** to see the folded alias frequency in both time and frequency domains!`,
+          hintLevel: 1,
+          hintText: "Try clicking **Expt 3: Aliasing (2k / 2.5k)** in the preset bar and switch to **Split View** to see the folded red alias spike inside the 3.4 kHz LPF passband!",
+          confidence: 0.99,
+          citations: ["Sampling Theorem & PAM Lab Manual (Expts 1–4)", "Analog Sampling & Reconstruction Board (CN1)"],
+          stage: "sampling_guide",
+          isSampling: true,
+          deterministicOracle: s,
+        };
+      }
+
+      if (level === 2) {
+        return {
+          answer: `### 💡 Sampling Theorem — Diagnostic Clues & Analytical Formulas
+
+1. **Nyquist Sampling Condition:**
+   $$f_s \\ge 2 f_m \\implies f_{\\text{Nyquist}} = 2 \\times ${(fm/1000).toFixed(2)}\\text{ kHz} = ${(s.nyquistRate/1000).toFixed(2)}\\text{ kHz}$$
+   - Current Sampling Frequency: **$f_s = ${(fs/1000).toFixed(2)}\\text{ kHz}$** ($f_s / f_m = ${(fs/fm).toFixed(2)}\\times$)
+   - Guard Band: **${(s.guardBandHz/1000).toFixed(2)} kHz**
+
+2. **Natural vs Flat-Top Equations:**
+   - **Natural Sampling:** $s(t) = c(t) \\cdot x(t)$ (direct multiplication; pulse tops follow $x(t)$, zero aperture distortion).
+   - **Flat-Top Sampling:** $s(t) = x_\\delta(t) * h(t)$ where $h(t)$ is a rectangular pulse of width $\\tau = ${s.tauUs.toFixed(1)}\\,\\mu\\text{s}$.
+   - **Aperture Effect Gain:** $|\\text{sinc}(f_m \\tau)| = ${s.apertureGain.toFixed(4)}$ (${s.apertureLossDb.toFixed(2)} dB).
+
+3. **Aliasing Fold-Over Formula ($f_s < 2f_m$):**
+   $$f_{\\text{alias}} = |f_m - k f_s| = ${(s.fAlias/1000).toFixed(2)}\\text{ kHz}$$
+   ${s.isAliasing ? '**⚠ ACTIVE ALIASING:** Spectral replicas overlap inside the $3.4\\text{ kHz}$ LPF passband, producing a slow false sine wave!' : '**✔ CLEAN RECONSTRUCTION:** Guard band separates baseband from $f_s - f_m$ replica.'}`,
+          hintLevel: 2,
+          hintText: "Click **Lvl 3: Solution** for complete derivations, spectral replica equations, and observation summary.",
+          confidence: 0.99,
+          citations: ["Sampling Theorem Lab Manual", "Taub & Schilling: Principles of Communication Systems"],
+          stage: "sampling_clue",
+          isSampling: true,
+          deterministicOracle: s,
+        };
+      }
+
+      return {
+        answer: `### 🏆 Sampling Theorem — Complete Theory & Verification Summary
+
+1. **Sampling Theorem Statement:**
+   A continuous-time signal $x(t)$ bandlimited to $f_m$ Hz is completely represented by and recoverable from its samples $x(nT_s)$ if $f_s = 1/T_s \\ge 2f_m$.
+
+2. **Frequency-Domain Spectrum of Sampled Signal:**
+   Sampling at rate $f_s$ creates periodic spectral replicas at $k f_s \\pm f_m$ ($k = 1, 2, \\dots$).
+   - **Oversampling ($f_s > 2f_m$):** Positive guard band $(f_s - 2f_m) > 0$ allows the $3.4\\text{ kHz}$ LPF to cleanly extract $x(t)$ at $f_m = ${(fm/1000).toFixed(2)}\\text{ kHz}$.
+   - **Undersampling ($f_s < 2f_m$):** Adjacent spectra overlap (**Aliasing / Fold-over Error**). The lower sideband $f_s - f_m$ folds into $[0, 3.4\\text{ kHz}]$ at $f_{\\text{alias}} = |f_m - k f_s| = ${(s.fAlias/1000).toFixed(2)}\\text{ kHz}$.
+   - **Elimination:** Increase $f_s > 2f_m$ or pass $x(t)$ through an anti-aliasing pre-filter before sampling.
+
+3. **Natural vs Flat-Top PAM:**
+   - **Natural:** $s(t) = c(t)x(t)$ has curved pulse tops and flat frequency response across replicas (weighted by $\\text{sinc}(k d)$).
+   - **Flat-Top:** $s(t) = x_\\delta(t) * h(t)$ holds constant sample amplitude for width $\\tau$ via sample-and-hold, multiplying the entire spectrum by $\\text{sinc}(f\\tau)$ (**Aperture Effect**).`,
+        hintLevel: 3,
+        hintText: "Verified against the Analog Sampling & Reconstruction Board and manual procedures (Expts 1–4).",
+        confidence: 1.0,
+        citations: ["Sampling Theorem Lab Manual", "B. P. Lathi: Modern Digital & Analog Communication Systems"],
+        stage: "sampling_solution",
+        isSampling: true,
+        deterministicOracle: s,
+      };
+    }
+
+    generateSamplingSocraticResponse(query, state, hintLevel) {
+      const q = query.toLowerCase();
+      const s = window.DigiWaveOracle ? window.DigiWaveOracle.calculateSampling({
+        fm: state.fmSamp || 1000,
+        Am: state.AmSamp || 2.0,
+        fs: state.fsSamp || 8000,
+        duty_cycle: state.dutySamp || 0.25,
+        sampling_type: state.samplingType || 'natural',
+        lpf_cutoff: state.lpfCutoff || 3400,
+      }) : { fm: 1000, fs: 8000, nyquistRate: 2000, isAliasing: false, fAlias: 1000, apertureGain: 1.0 };
+
+      if (q.includes('alias')) {
+        return {
+          answer: `**Aliasing (Fold-Over Error):**\nWhen $f_s < 2f_m$, the shifted replica around $f_s$ overlaps the baseband spectrum. A high-frequency tone $f_m$ masquerades as a lower frequency $f_{\\text{alias}} = |f_m - k f_s|$.\n\nWith your active settings ($f_m = ${(s.fm/1000).toFixed(2)}\\text{ kHz}$, $f_s = ${(s.fs/1000).toFixed(2)}\\text{ kHz}$), **${s.isAliasing ? `aliasing is active at f_alias = ${(s.fAlias/1000).toFixed(2)} kHz` : 'no aliasing occurs because f_s >= 2*f_m'}**.`,
+          hintLevel,
+          hintText: "Try setting fm = 2.0 kHz and fs = 2.5 kHz to observe the 500 Hz aliased sine wave on both the DSO and Spectrum Analyzer.",
+          confidence: 0.99,
+          citations: ["Sampling Theorem Lab Manual (Aliasing & Expt 3)"],
+          stage: "sampling_aliasing",
+          isSampling: true,
+          deterministicOracle: s,
+        };
+      }
+      if (q.includes('flat') || q.includes('natural') || q.includes('aperture')) {
+        return {
+          answer: `**Natural Sampling vs Flat-Top Sampling:**\n- **Natural Sampling ($s(t)=c(t)\\cdot x(t)$):** The switch passes $x(t)$ directly while closed, so pulse tops follow the curved modulating sine wave.\n- **Flat-Top Sampling ($s(t)=x_\\delta(t)*h(t)$):** A sample-and-hold circuit holds the instantaneous sample constant for width $\\tau$, giving flat pulse tops and introducing $\\text{sinc}(f\\tau)$ **Aperture Effect** attenuation.`,
+          hintLevel,
+          hintText: "Toggle between Natural and Flat-Top on the PAM Modulator dropdown or patch samp_nat_out vs samp_flat_out to DSO CH2.",
+          confidence: 0.99,
+          citations: ["Sampling Theorem Lab Manual (Sections a & b, Expts 1 & 4)"],
+          stage: "sampling_pam_types",
+          isSampling: true,
+          deterministicOracle: s,
+        };
+      }
+      return this.generateSamplingLevelContent(state, hintLevel || 1);
     }
 
     generateAMLevelContent(state, level) {

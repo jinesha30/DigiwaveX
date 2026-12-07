@@ -27,6 +27,12 @@
         Ec: 5.0,                               // RF Carrier Amplitude in Volts (0.5 - 10.0V)
         fc: 455000.0,                          // RF Carrier Frequency in Hz (400 - 1000 kHz)
         rfLink: 'closed_dsbfc',                // 'closed_dsbfc' or 'open_dsbsc'
+        fmSamp: 1000.0,                        // Sampling Expt: Message freq fm (300 - 3400 Hz)
+        AmSamp: 2.0,                           // Sampling Expt: Message amp Am (0.5 - 5.0 Vpp)
+        fsSamp: 8000.0,                        // Sampling Expt: Gating freq fs (2000 - 32000 Hz)
+        dutySamp: 0.25,                        // Sampling Expt: Pulse width duty cycle
+        samplingType: 'natural',               // 'natural', 'flat_top', or 'sample_hold'
+        lpfCutoff: 3400.0,                     // Demodulator LPF cutoff (3.4 kHz)
       };
 
       // Sub-modules
@@ -49,8 +55,8 @@
       // Check URL query parameters for default experiment
       const urlParams = new URLSearchParams(window.location.search);
       const urlExp = urlParams.get('experiment');
-      if (urlExp === 'am_modulation') {
-        this.switchExperiment('am_modulation');
+      if (urlExp === 'am_modulation' || urlExp === 'sampling_theorem') {
+        this.switchExperiment(urlExp);
       } else {
         this.updateSimulation();
       }
@@ -235,6 +241,137 @@
         });
       }
 
+      // Sampling Theorem Trainer Kit Controls (Analog Sampling & Reconstruction Board)
+      const sampAmpSlider = document.getElementById('sampAmpSlider');
+      if (sampAmpSlider) {
+        sampAmpSlider.addEventListener('input', (e) => {
+          this.state.AmSamp = parseFloat(e.target.value);
+          const lbl = document.getElementById('sampAmpVal');
+          if (lbl) lbl.textContent = this.state.AmSamp.toFixed(2) + ' Vpp';
+          this.updateSimulation();
+        });
+      }
+
+      const sampFmSlider = document.getElementById('sampFmSlider');
+      if (sampFmSlider) {
+        sampFmSlider.addEventListener('input', (e) => {
+          this.state.fmSamp = parseFloat(e.target.value);
+          const lbl = document.getElementById('sampFmVal');
+          if (lbl) lbl.textContent = (this.state.fmSamp / 1000).toFixed(2) + ' kHz';
+          this.updateSimulation();
+        });
+      }
+
+      const sampFsSlider = document.getElementById('sampFsSlider');
+      if (sampFsSlider) {
+        sampFsSlider.addEventListener('input', (e) => {
+          this.state.fsSamp = parseFloat(e.target.value);
+          const lbl = document.getElementById('sampFsVal');
+          if (lbl) lbl.textContent = (this.state.fsSamp / 1000).toFixed(2) + ' kHz';
+          this.updateSimulation();
+        });
+      }
+
+      const sampDutySlider = document.getElementById('sampDutySlider');
+      if (sampDutySlider) {
+        sampDutySlider.addEventListener('input', (e) => {
+          this.state.dutySamp = parseFloat(e.target.value);
+          const lbl = document.getElementById('sampDutyVal');
+          if (lbl) lbl.textContent = Math.round(this.state.dutySamp * 100) + '%';
+          this.updateSimulation();
+        });
+      }
+
+      const sampTypeSelect = document.getElementById('sampTypeSelect');
+      if (sampTypeSelect) {
+        sampTypeSelect.addEventListener('change', (e) => {
+          this.state.samplingType = e.target.value;
+          if (this.workbench) {
+            this.workbench.setSamplingOutput(this.state.samplingType);
+          }
+          this.updateSimulation();
+        });
+      }
+
+      // Knob Hotspots P1..P4 on Physical Sampling Board
+      const knobStep = (id, sliderId, values, fmt, key) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('click', () => {
+          const cur = this.state[key];
+          const idx = values.findIndex(v => Math.abs(v - cur) < 0.01);
+          const next = values[(idx + 1) % values.length];
+          this.state[key] = next;
+          const sl = document.getElementById(sliderId);
+          if (sl) sl.value = next;
+          fmt(next);
+          this.updateSimulation();
+        });
+      };
+      knobStep('sampKnobP1', 'sampAmpSlider', [1.0, 2.0, 3.0, 4.0, 5.0], v => {
+        const lbl = document.getElementById('sampAmpVal');
+        if (lbl) lbl.textContent = v.toFixed(2) + ' Vpp';
+      }, 'AmSamp');
+      knobStep('sampKnobP2', 'sampFmSlider', [500, 1000, 1500, 2000, 3000], v => {
+        const lbl = document.getElementById('sampFmVal');
+        if (lbl) lbl.textContent = (v / 1000).toFixed(2) + ' kHz';
+      }, 'fmSamp');
+      knobStep('sampKnobP3', 'sampFsSlider', [2500, 4000, 8000, 16000, 32000], v => {
+        const lbl = document.getElementById('sampFsVal');
+        if (lbl) lbl.textContent = (v / 1000).toFixed(2) + ' kHz';
+      }, 'fsSamp');
+      knobStep('sampKnobP4', 'sampDutySlider', [0.15, 0.25, 0.50, 0.70], v => {
+        const lbl = document.getElementById('sampDutyVal');
+        if (lbl) lbl.textContent = Math.round(v * 100) + '%';
+      }, 'dutySamp');
+
+      // Manual Expt (1)-(4) Presets for Sampling Theorem
+      document.querySelectorAll('[data-samp-preset]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-samp-preset]').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          const p = btn.getAttribute('data-samp-preset');
+          if (p === 'expt1_natural') {
+            this.state.AmSamp = 2.0; this.state.fmSamp = 1000; this.state.fsSamp = 8000;
+            this.state.dutySamp = 0.25; this.state.samplingType = 'natural';
+          } else if (p === 'expt2_nyquist') {
+            this.state.AmSamp = 2.0; this.state.fmSamp = 2000; this.state.fsSamp = 4500;
+            this.state.dutySamp = 0.25; this.state.samplingType = 'natural';
+          } else if (p === 'expt3_aliasing') {
+            this.state.AmSamp = 2.0; this.state.fmSamp = 2000; this.state.fsSamp = 2500;
+            this.state.dutySamp = 0.25; this.state.samplingType = 'natural';
+          } else if (p === 'expt4_flattop') {
+            this.state.AmSamp = 2.0; this.state.fmSamp = 1000; this.state.fsSamp = 8000;
+            this.state.dutySamp = 0.35; this.state.samplingType = 'flat_top';
+          }
+
+          if (sampAmpSlider) sampAmpSlider.value = this.state.AmSamp;
+          if (sampFmSlider) sampFmSlider.value = this.state.fmSamp;
+          if (sampFsSlider) sampFsSlider.value = this.state.fsSamp;
+          if (sampDutySlider) sampDutySlider.value = this.state.dutySamp;
+          if (sampTypeSelect) sampTypeSelect.value = this.state.samplingType;
+
+          const lAmp = document.getElementById('sampAmpVal');
+          if (lAmp) lAmp.textContent = this.state.AmSamp.toFixed(2) + ' Vpp';
+          const lFm = document.getElementById('sampFmVal');
+          if (lFm) lFm.textContent = (this.state.fmSamp / 1000).toFixed(2) + ' kHz';
+          const lFs = document.getElementById('sampFsVal');
+          if (lFs) lFs.textContent = (this.state.fsSamp / 1000).toFixed(2) + ' kHz';
+          const lDuty = document.getElementById('sampDutyVal');
+          if (lDuty) lDuty.textContent = Math.round(this.state.dutySamp * 100) + '%';
+
+          if (this.workbench) this.workbench.setSamplingOutput(this.state.samplingType);
+          this.updateSimulation();
+        });
+      });
+
+      const btnRecordSamp = document.getElementById('btnRecordSampRow');
+      if (btnRecordSamp) {
+        btnRecordSamp.addEventListener('click', () => {
+          this.recordActiveSamplingMeasurement();
+        });
+      }
+
       // 0. Physical vs Schematic View Mode Switcher (Compatible with both experiments)
       const btnViewPhysical = document.getElementById('btnViewPhysical');
       const btnViewBlocks = document.getElementById('btnViewBlocks');
@@ -248,8 +385,10 @@
           const wiresOverlay = document.getElementById('wiresOverlay');
           const physChassis = document.getElementById('physicalTrainerChassis');
           const physChassisAM = document.getElementById('physicalTrainerChassisAM');
+          const physChassisSamp = document.getElementById('physicalTrainerChassisSampling');
           const blocksGrid = document.getElementById('circuitBlocksGrid');
           const blocksGridAM = document.getElementById('circuitBlocksGridAM');
+          const blocksGridSamp = document.getElementById('circuitBlocksGridSampling');
 
           if (probeDock) probeDock.style.display = 'flex';
           if (wiresOverlay) wiresOverlay.style.display = 'block';
@@ -259,12 +398,24 @@
             if (blocksGridAM) blocksGridAM.style.display = 'none';
             if (physChassis) physChassis.style.display = 'none';
             if (blocksGrid) blocksGrid.style.display = 'none';
+            if (physChassisSamp) physChassisSamp.style.display = 'none';
+            if (blocksGridSamp) blocksGridSamp.style.display = 'none';
+            if (banner) banner.style.display = 'none';
+          } else if (this.state.experimentId === 'sampling_theorem') {
+            if (physChassisSamp) physChassisSamp.style.display = 'flex';
+            if (blocksGridSamp) blocksGridSamp.style.display = 'none';
+            if (physChassis) physChassis.style.display = 'none';
+            if (blocksGrid) blocksGrid.style.display = 'none';
+            if (physChassisAM) physChassisAM.style.display = 'none';
+            if (blocksGridAM) blocksGridAM.style.display = 'none';
             if (banner) banner.style.display = 'none';
           } else {
             if (physChassis) physChassis.style.display = 'flex';
             if (blocksGrid) blocksGrid.style.display = 'none';
             if (physChassisAM) physChassisAM.style.display = 'none';
             if (blocksGridAM) blocksGridAM.style.display = 'none';
+            if (physChassisSamp) physChassisSamp.style.display = 'none';
+            if (blocksGridSamp) blocksGridSamp.style.display = 'none';
             if (banner) banner.style.display = 'flex';
           }
 
@@ -284,8 +435,10 @@
           const wiresOverlay = document.getElementById('wiresOverlay');
           const physChassis = document.getElementById('physicalTrainerChassis');
           const physChassisAM = document.getElementById('physicalTrainerChassisAM');
+          const physChassisSamp = document.getElementById('physicalTrainerChassisSampling');
           const blocksGrid = document.getElementById('circuitBlocksGrid');
           const blocksGridAM = document.getElementById('circuitBlocksGridAM');
+          const blocksGridSamp = document.getElementById('circuitBlocksGridSampling');
 
           if (wiresOverlay) wiresOverlay.style.display = 'block';
 
@@ -294,6 +447,17 @@
             if (blocksGridAM) blocksGridAM.style.display = 'grid';
             if (physChassis) physChassis.style.display = 'none';
             if (blocksGrid) blocksGrid.style.display = 'none';
+            if (physChassisSamp) physChassisSamp.style.display = 'none';
+            if (blocksGridSamp) blocksGridSamp.style.display = 'none';
+            if (banner) banner.style.display = 'none';
+            if (probeDock) probeDock.style.display = 'flex';
+          } else if (this.state.experimentId === 'sampling_theorem') {
+            if (physChassisSamp) physChassisSamp.style.display = 'none';
+            if (blocksGridSamp) blocksGridSamp.style.display = 'grid';
+            if (physChassis) physChassis.style.display = 'none';
+            if (blocksGrid) blocksGrid.style.display = 'none';
+            if (physChassisAM) physChassisAM.style.display = 'none';
+            if (blocksGridAM) blocksGridAM.style.display = 'none';
             if (banner) banner.style.display = 'none';
             if (probeDock) probeDock.style.display = 'flex';
           } else {
@@ -301,6 +465,8 @@
             if (blocksGrid) blocksGrid.style.display = 'grid';
             if (physChassisAM) physChassisAM.style.display = 'none';
             if (blocksGridAM) blocksGridAM.style.display = 'none';
+            if (physChassisSamp) physChassisSamp.style.display = 'none';
+            if (blocksGridSamp) blocksGridSamp.style.display = 'none';
             if (banner) banner.style.display = 'none';
             if (probeDock) probeDock.style.display = 'none';
           }
@@ -614,8 +780,12 @@
 
       const physChassis = document.getElementById('physicalTrainerChassis');
       const physChassisAM = document.getElementById('physicalTrainerChassisAM');
+      const physChassisSamp = document.getElementById('physicalTrainerChassisSampling');
       const blocksGrid = document.getElementById('circuitBlocksGrid');
       const blocksGridAM = document.getElementById('circuitBlocksGridAM');
+      const blocksGridSamp = document.getElementById('circuitBlocksGridSampling');
+      const tabBtnAm = document.getElementById('tabBtnAmTable');
+      const tabBtnSamp = document.getElementById('tabBtnSamplingTable');
       const panelViewSwitcher = document.querySelector('.panel-view-switcher');
       const activeLineBanner = document.getElementById('activeLineCodeBanner');
       const brandTitle = document.querySelector('.brand-title');
@@ -631,11 +801,72 @@
 
       const isBlocks = this.workbench && this.workbench.viewMode === 'blocks';
 
-      if (expId === 'am_modulation') {
+      if (expId === 'sampling_theorem') {
+        if (this.state.instrumentMode === 'xy') {
+          this.setInstrumentMode('time');
+        }
         if (physChassis) physChassis.style.display = 'none';
         if (blocksGrid) blocksGrid.style.display = 'none';
+        if (physChassisAM) physChassisAM.style.display = 'none';
+        if (blocksGridAM) blocksGridAM.style.display = 'none';
+        if (physChassisSamp) physChassisSamp.style.display = isBlocks ? 'none' : 'flex';
+        if (blocksGridSamp) blocksGridSamp.style.display = isBlocks ? 'grid' : 'none';
+        if (tabBtnAm) tabBtnAm.style.display = 'none';
+        if (tabBtnSamp) tabBtnSamp.style.display = 'inline-flex';
+        if (panelViewSwitcher) panelViewSwitcher.style.display = 'flex';
+        if (activeLineBanner) activeLineBanner.style.display = 'none';
+        if (probeDock) probeDock.style.display = 'flex';
+        if (scopeControls) scopeControls.style.display = 'none';
+
+        if (brandTitle) brandTitle.textContent = 'SAMPLING THEOREM \u2022 PAM (NATURAL & FLAT-TOP) & ALIASING';
+        if (brandSubtitle) brandSubtitle.textContent = 'Analog Sampling & Reconstruction Board \u2022 Audio Gen (300Hz-3.4kHz) \u2022 Gating Pulse (2-32kHz) \u2022 LPF 3.4kHz';
+
+        if (trainerTitleText) {
+          trainerTitleText.innerHTML = `
+            <h3>ANALOG SAMPLING AND RECONSTRUCTION BOARD</h3>
+            <span>SAMPLING THEOREM &bull; NATURAL &amp; FLAT-TOP PAM &bull; ALIASING &amp; LPF (3.4 kHz)</span>
+          `;
+        }
+
+        if (trainerSpecsPills) {
+          trainerSpecsPills.innerHTML = `
+            <span class="spec-pill">&#127911; Audio: 300 Hz - 3.4 kHz</span>
+            <span class="spec-pill">&#9201; Gating: 2 - 32 kHz TTL</span>
+            <span class="spec-pill">&#128260; Natural &amp; Flat-Top PAM</span>
+            <span class="spec-pill">&#128268; LPF: 3.4 kHz</span>
+            <div class="wiring-validation-pill valid" id="wiringValidationPill">
+              <span class="status-dot active-green"></span>
+              <span>Circuit Valid</span>
+            </div>
+          `;
+        }
+
+        if (probeCh1Label) probeCh1Label.textContent = 'MSG SIGNAL x(t)';
+        if (probeCh2Label) probeCh2Label.textContent = 'PAM / RECOVERED';
+        if (probeSpectrumLabel) probeSpectrumLabel.textContent = 'PAM SPECTRUM';
+        if (probeDecLabel) probeDecLabel.textContent = 'LPF 3.4 kHz';
+
+        const instBrandTitle = document.getElementById('instrumentBrandTitle');
+        const instBrandSpecs = document.getElementById('instrumentBrandSpecs');
+        const wiringEngineBadge = document.getElementById('wiringEngineBadge');
+        if (instBrandTitle) instBrandTitle.textContent = 'DUAL CHANNEL DSO (60 MHz) & ALIASING ANALYZER';
+        if (instBrandSpecs) instBrandSpecs.innerHTML = 'Natural &amp; Flat-Top PAM &bull; Nyquist f_s &ge; 2f_m &bull; Aliasing Fold-Over Spectrum';
+        if (wiringEngineBadge) wiringEngineBadge.textContent = 'SAMPLING KIT WIRING ENGINE (CN1)';
+
+        this.workbench.setExperiment('sampling_theorem');
+        this.switchTab('sampling_table');
+        setTimeout(() => {
+          if (this.workbench) this.workbench.renderWires();
+        }, 80);
+      } else if (expId === 'am_modulation') {
+        if (physChassis) physChassis.style.display = 'none';
+        if (blocksGrid) blocksGrid.style.display = 'none';
+        if (physChassisSamp) physChassisSamp.style.display = 'none';
+        if (blocksGridSamp) blocksGridSamp.style.display = 'none';
         if (physChassisAM) physChassisAM.style.display = isBlocks ? 'none' : 'flex';
         if (blocksGridAM) blocksGridAM.style.display = isBlocks ? 'grid' : 'none';
+        if (tabBtnAm) tabBtnAm.style.display = 'inline-flex';
+        if (tabBtnSamp) tabBtnSamp.style.display = 'none';
         if (panelViewSwitcher) panelViewSwitcher.style.display = 'flex';
         if (activeLineBanner) activeLineBanner.style.display = 'none';
         if (probeDock) probeDock.style.display = 'flex';
@@ -682,6 +913,10 @@
       } else {
         if (physChassisAM) physChassisAM.style.display = 'none';
         if (blocksGridAM) blocksGridAM.style.display = 'none';
+        if (physChassisSamp) physChassisSamp.style.display = 'none';
+        if (blocksGridSamp) blocksGridSamp.style.display = 'none';
+        if (tabBtnAm) tabBtnAm.style.display = 'inline-flex';
+        if (tabBtnSamp) tabBtnSamp.style.display = 'none';
         if (physChassis) physChassis.style.display = isBlocks ? 'none' : 'flex';
         if (blocksGrid) blocksGrid.style.display = isBlocks ? 'grid' : 'none';
         if (panelViewSwitcher) panelViewSwitcher.style.display = 'flex';
@@ -780,6 +1015,35 @@
           <td>${(am.bandwidthHz / 1000).toFixed(2)} kHz</td>
         `;
         resTbody.appendChild(tr);
+      }
+    }
+
+    recordActiveSamplingMeasurement() {
+      const { fmSamp, AmSamp, fsSamp, dutySamp, samplingType, lpfCutoff } = this.state;
+      const s = window.DigiWaveOracle ? window.DigiWaveOracle.calculateSampling({
+        fm: fmSamp, Am: AmSamp, fs: fsSamp, duty_cycle: dutySamp, sampling_type: samplingType, lpf_cutoff: lpfCutoff
+      }) : null;
+      if (!s) return;
+
+      const tbody = document.getElementById('samplingObservationTableBody');
+      if (tbody) {
+        const idx = tbody.children.length + 1;
+        const typeNames = { natural: 'Natural PAM', flat_top: 'Flat-Top PAM', sample_hold: 'Sample & Hold' };
+        const tr = document.createElement('tr');
+        tr.className = 'active-row';
+        tr.style.background = 'rgba(56,189,248,0.15)';
+        tr.innerHTML = `
+          <td>${idx}</td>
+          <td>${typeNames[s.samplingType] || s.samplingType}</td>
+          <td>${(s.fm / 1000).toFixed(2)} kHz</td>
+          <td>${s.Am.toFixed(2)} Vpp</td>
+          <td>${(s.fs / 1000).toFixed(2)} kHz</td>
+          <td>${(s.nyquistRate / 1000).toFixed(2)} kHz</td>
+          <td>${(s.fAlias / 1000).toFixed(2)} kHz${s.isAliasing ? ' (Folded!)' : ''}</td>
+          <td>${s.apertureGain.toFixed(3)} (${s.apertureLossDb.toFixed(2)} dB)</td>
+          <td><span class="badge ${s.isAliasing ? 'badge-red' : 'badge-green'}">${s.isAliasing ? 'Aliasing Effect' : 'Nyquist OK'}</span></td>
+        `;
+        tbody.appendChild(tr);
       }
     }
 
@@ -954,6 +1218,38 @@
     }
 
     onWiringChanged(connections, status) {
+      if (this.state.experimentId === 'sampling_theorem') {
+        if (status.detectedSamplingType && status.detectedSamplingType !== this.state.samplingType) {
+          this.state.samplingType = status.detectedSamplingType;
+          const sampTypeSelect = document.getElementById('sampTypeSelect');
+          if (sampTypeSelect) sampTypeSelect.value = status.detectedSamplingType;
+        }
+        const probeCh2Label = document.getElementById('probeCh2Label');
+        if (probeCh2Label) {
+          const labels = {
+            natural: 'NATURAL PAM',
+            flat_top: 'FLAT-TOP PAM',
+            sample_hold: 'SAMPLE & HOLD',
+            recovered: 'RECOVERED LPF',
+            pulse: 'GATING PULSE',
+            message: 'MESSAGE x(t)',
+          };
+          probeCh2Label.textContent = status.isScopeConnected ? (labels[status.probedSignal] || 'PAM SIGNAL') : 'DISCONNECTED';
+        }
+        const pill = document.getElementById('wiringValidationPill');
+        if (pill) {
+          if (status.isValid) {
+            pill.className = 'wiring-validation-pill valid';
+            pill.innerHTML = '<span class="status-dot active-green"></span> Circuit Valid';
+          } else {
+            pill.className = 'wiring-validation-pill fault';
+            pill.innerHTML = '<span class="status-dot active-rose"></span> Patch Cord Open / Disconnected';
+          }
+        }
+        this.updateSimulation();
+        return;
+      }
+
       const SCHEME_DISPLAY_NAMES = {
         'ami': 'AMI Bipolar (Alternate Mark Inversion, Zero DC)',
         'nrz': 'Polar NRZ (Bipolar \u00B11V)',
@@ -1024,6 +1320,93 @@
     }
 
     updateSimulation() {
+      if (this.state.experimentId === 'sampling_theorem') {
+        const { fmSamp, AmSamp, fsSamp, dutySamp, samplingType, lpfCutoff, powerOn } = this.state;
+        const validation = this.workbench.validateWiring();
+
+        const effectiveAm = (!powerOn || !validation.isValid) ? 0.0 : AmSamp;
+        const sampData = window.DigiWaveOracle.calculateSampling({
+          fm: fmSamp,
+          Am: effectiveAm,
+          fs: fsSamp,
+          duty_cycle: dutySamp,
+          sampling_type: samplingType,
+          lpf_cutoff: lpfCutoff,
+        });
+
+        const ch1Signal = (this.workbench.connections || []).some(
+          c => (c.from === 'samp_pulse_out' && c.to === 'scope.ch1_in') || (c.to === 'samp_pulse_out' && c.from === 'scope.ch1_in')
+        ) ? 'pulse' : 'message';
+
+        this.oscilloscope.setSamplingData(sampData, validation.probedSignal || samplingType, ch1Signal);
+
+        if (powerOn && (validation.isSpectrumConnected || validation.isScopeConnected)) {
+          this.spectrumAnalyzer.setSamplingSignal(sampData);
+        } else {
+          this.spectrumAnalyzer.setSamplingSignal({
+            ...sampData,
+            Ap: 0,
+            spectralLines: [],
+          });
+        }
+
+        const hudCh1 = document.getElementById('hudCh1');
+        const hudCh2 = document.getElementById('hudCh2');
+        if (hudCh1) hudCh1.textContent = `CH1: MESSAGE x(t) fm = ${(fmSamp / 1000).toFixed(2)} kHz \u2022 Am = ${AmSamp.toFixed(2)} Vpp`;
+        if (hudCh2) {
+          hudCh2.textContent = `CH2: ${samplingType.replace('_', '-').toUpperCase()} PAM \u2022 fs = ${(fsSamp / 1000).toFixed(2)} kHz \u2022 ${sampData.isAliasing ? 'ALIAS ' + (sampData.fAlias / 1000).toFixed(2) + 'k' : 'NYQUIST OK'}`;
+        }
+
+        const badge = document.getElementById('sampNyquistBadge');
+        if (badge) {
+          if (!powerOn || !validation.isValid) {
+            badge.className = 'badge badge-red';
+            badge.textContent = 'Circuit Open / Disconnected';
+          } else if (sampData.isAliasing) {
+            badge.className = 'badge badge-red';
+            badge.textContent = `ALIASING! f_alias = ${(sampData.fAlias / 1000).toFixed(2)} kHz`;
+          } else {
+            badge.className = 'badge badge-green';
+            badge.textContent = 'fs >= 2fm (Clean Reconstruction)';
+          }
+        }
+
+        const live = document.getElementById('sampLiveReadout');
+        if (live) {
+          live.innerHTML = `Nyquist 2fm: <strong>${(sampData.nyquistRate / 1000).toFixed(2)} kHz</strong> &bull; Ratio fs/fm: <strong>${sampData.nyquistRatio.toFixed(2)}x</strong> &bull; f_alias: <strong>${(sampData.fAlias / 1000).toFixed(2)} kHz</strong>`;
+        }
+
+        const dcEl = document.getElementById('metricDc');
+        const transEl = document.getElementById('metricTransitions');
+        const clockEl = document.getElementById('metricClock');
+        const decodedEl = document.getElementById('metricDecoded');
+        if (dcEl) {
+          dcEl.textContent = `2fm = ${(sampData.nyquistRate / 1000).toFixed(2)} kHz`;
+          dcEl.className = 'telemetry-val positive';
+        }
+        if (transEl) {
+          transEl.textContent = `fs = ${(fsSamp / 1000).toFixed(2)} kHz`;
+        }
+        if (clockEl) {
+          clockEl.textContent = sampData.isAliasing ? 'Aliasing!' : 'Nyquist OK';
+          clockEl.className = sampData.isAliasing ? 'telemetry-val warning' : 'telemetry-val positive';
+        }
+        if (decodedEl) {
+          decodedEl.textContent = `f_out = ${(sampData.fAlias / 1000).toFixed(2)} kHz`;
+          decodedEl.className = sampData.isAliasing ? 'telemetry-val warning' : 'telemetry-val positive';
+        }
+
+        const specDcEl = document.getElementById('metricSpecDc');
+        const specNullEl = document.getElementById('metricSpecNull');
+        const specBwEl = document.getElementById('metricSpecBw');
+        const specSpikeEl = document.getElementById('metricSpecSpike');
+        if (specDcEl) specDcEl.textContent = `${(sampData.guardBandHz / 1000).toFixed(2)} kHz Guard`;
+        if (specNullEl) specNullEl.textContent = `${sampData.tauUs.toFixed(1)} us (\u03C4)`;
+        if (specBwEl) specBwEl.textContent = `${sampData.apertureGain.toFixed(3)} (${sampData.apertureLossDb.toFixed(1)} dB)`;
+        if (specSpikeEl) specSpikeEl.textContent = sampData.isAliasing ? `Folded @ ${(sampData.fAlias/1000).toFixed(2)} kHz` : 'No Aliasing';
+        return;
+      }
+
       if (this.state.experimentId === 'am_modulation') {
         const { Em, fm, Ec, fc, rfLink, powerOn } = this.state;
         const validation = this.workbench.validateWiring();

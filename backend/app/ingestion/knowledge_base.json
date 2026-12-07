@@ -162,6 +162,27 @@
           "tags": ["wiring", "kit"]
         }
       ]
+    },
+    {
+      "id": "sampling_theorem",
+      "title": "Sampling Theorem, PAM (Natural & Flat-Top) & Aliasing",
+      "sections": [
+        {
+          "heading": "Nyquist Sampling Theorem",
+          "text": "A bandlimited continuous-time signal x(t) with maximum frequency fm can be completely represented and recovered from its samples if the sampling frequency fs >= 2*fm. The minimum rate 2*fm is the Nyquist rate.",
+          "tags": ["sampling", "nyquist"]
+        },
+        {
+          "heading": "Natural vs Flat-Top PAM Sampling",
+          "text": "In Natural Sampling, s(t) = c(t)*x(t), so pulse tops follow the modulating signal x(t). In Flat-Top Sampling, s(t) = x_delta(t)*h(t) via sample-and-hold, giving constant flat tops of width tau and introducing sinc(f*tau) aperture attenuation.",
+          "tags": ["sampling", "natural", "flat-top", "pam", "aperture"]
+        },
+        {
+          "heading": "Aliasing Effect and Reconstruction",
+          "text": "When fs < 2*fm, spectral replicas overlap and fold back into baseband at f_alias = |fm - k*fs|. The 3.4 kHz Low Pass Filter (LPF) demodulator recovers the original signal cleanly only when fs > 2*fm; otherwise the slow aliased frequency appears.",
+          "tags": ["sampling", "aliasing", "lpf", "demodulation"]
+        }
+      ]
     }
   ]
 }

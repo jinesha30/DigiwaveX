@@ -45,6 +45,12 @@
       this.experimentId = 'line_coding';
       this.viewMode = 'physical'; // 'physical' or 'blocks'
       this.lastProbedPort = 'line_ami_bipolar';
+      this.lastSamplingType = 'natural';
+      this.samplingPortMap = {
+        natural: 'samp_nat_out',
+        flat_top: 'samp_flat_out',
+        sample_hold: 'samp_sh_out',
+      };
 
       // Default active connections on board power up (probing AMI Bipolar by default)
       this.connections = [
@@ -72,6 +78,19 @@
           { from: 'am_mod_out', to: 'spectrum.in' },
           { from: 'am_mod_out', to: 'am_det_in' },
         ];
+      } else if (expId === 'sampling_theorem') {
+        const pamPort = this.samplingPortMap
+          ? (this.samplingPortMap[this.lastSamplingType || 'natural'] || 'samp_nat_out')
+          : 'samp_nat_out';
+        this.connections = [
+          { from: 'samp_msg_out', to: 'samp_mod_msg_in' },
+          { from: 'samp_pulse_out', to: 'samp_mod_clk_in' },
+          { from: pamPort, to: 'samp_demod_in' },
+          { from: 'samp_msg_out', to: 'scope.ch1_in' },
+          { from: pamPort, to: 'scope.in' },
+          { from: pamPort, to: 'spectrum.in' },
+          { from: 'samp_rec_out', to: 'decoder.in' },
+        ];
       } else {
         const probedPort = this.lastProbedPort || 'line_ami_bipolar';
         this.connections = [
@@ -89,6 +108,10 @@
       this.viewMode = mode;
       if (this.experimentId === 'am_modulation') {
         this.setExperiment('am_modulation');
+        return;
+      }
+      if (this.experimentId === 'sampling_theorem') {
+        this.setExperiment('sampling_theorem');
         return;
       }
       if (mode === 'blocks') {
@@ -145,6 +168,14 @@
         } else {
           const amJack = visible.find(el => el.closest('#physicalTrainerChassisAM'));
           if (amJack) return amJack;
+        }
+      } else if (this.experimentId === 'sampling_theorem') {
+        if (this.viewMode === 'blocks') {
+          const blockJack = visible.find(el => el.closest('#circuitBlocksGridSampling'));
+          if (blockJack) return blockJack;
+        } else {
+          const sampJack = visible.find(el => el.closest('#physicalTrainerChassisSampling'));
+          if (sampJack) return sampJack;
         }
       } else if (this.viewMode === 'blocks') {
         const blockJack = visible.find(el => el.closest('#circuitBlocksGrid'));
@@ -235,9 +266,31 @@
       this.notifyChange();
     }
 
+    setSamplingOutput(samplingType) {
+      this.lastSamplingType = samplingType || 'natural';
+      const targetPort = (this.samplingPortMap && this.samplingPortMap[this.lastSamplingType]) || 'samp_nat_out';
+      if (this.experimentId !== 'sampling_theorem') return;
+
+      const modOuts = ['samp_nat_out', 'samp_flat_out', 'samp_sh_out'];
+      this.connections = this.connections.map(c => {
+        if (modOuts.includes(c.from) && ['scope.in', 'spectrum.in', 'samp_demod_in'].includes(c.to)) {
+          return { from: targetPort, to: c.to };
+        }
+        if (modOuts.includes(c.to) && ['scope.in', 'spectrum.in', 'samp_demod_in'].includes(c.from)) {
+          return { from: c.from, to: targetPort };
+        }
+        return c;
+      });
+      this.renderWires();
+      this.notifyChange();
+    }
+
     addConnection(fromPort, toPort) {
       // Single-input probe dock jacks only accept one wire at a time (like physical BNC jacks)
-      const singleInputs = ['scope.in', 'scope.ch1_in', 'spectrum.in', 'dec_ip', 'decoder.in'];
+      const singleInputs = [
+        'scope.in', 'scope.ch1_in', 'spectrum.in', 'dec_ip', 'decoder.in',
+        'samp_demod_in', 'samp_mod_msg_in', 'samp_mod_clk_in',
+      ];
       singleInputs.forEach(instPort => {
         if (fromPort === instPort || toPort === instPort) {
           this.connections = this.connections.filter(c => c.from !== instPort && c.to !== instPort);
@@ -272,12 +325,70 @@
     autoWire() {
       if (this.experimentId === 'am_modulation') {
         this.setExperiment('am_modulation');
+      } else if (this.experimentId === 'sampling_theorem') {
+        this.setExperiment('sampling_theorem');
       } else {
         this.setViewMode(this.viewMode);
       }
     }
 
     validateWiring() {
+      if (this.experimentId === 'sampling_theorem') {
+        const present = new Set(this.connections.map(c => `${c.from}->${c.to}`));
+        this.connections.forEach(c => present.add(`${c.to}->${c.from}`));
+
+        const isMsgConnected = present.has('samp_msg_out->samp_mod_msg_in');
+        const isPulseConnected = present.has('samp_pulse_out->samp_mod_clk_in');
+
+        const modOutMap = {
+          samp_nat_out: 'natural',
+          samp_flat_out: 'flat_top',
+          samp_sh_out: 'sample_hold',
+        };
+        let probedSignal = null;
+        let detectedSamplingType = null;
+        let isScopeConnected = false;
+
+        for (const [port, stype] of Object.entries(modOutMap)) {
+          if (present.has(`${port}->scope.in`) || present.has(`${port}->scope.ch2_in`)) {
+            isScopeConnected = true;
+            probedSignal = stype;
+            detectedSamplingType = stype;
+          }
+        }
+        if (!isScopeConnected) {
+          if (present.has('samp_rec_out->scope.in')) {
+            isScopeConnected = true;
+            probedSignal = 'recovered';
+          } else if (present.has('samp_pulse_out->scope.in')) {
+            isScopeConnected = true;
+            probedSignal = 'pulse';
+          } else if (present.has('samp_msg_out->scope.in')) {
+            isScopeConnected = true;
+            probedSignal = 'message';
+          }
+        }
+
+        const isDemodConnected = Object.keys(modOutMap).some(p => present.has(`${p}->samp_demod_in`));
+        const isSpectrumConnected = Object.keys(modOutMap).some(p => present.has(`${p}->spectrum.in`)) ||
+          present.has('samp_rec_out->spectrum.in');
+        const isClockConnected = present.has('samp_msg_out->scope.ch1_in') || present.has('samp_pulse_out->scope.ch1_in');
+        const isValid = isMsgConnected && isPulseConnected && isScopeConnected;
+
+        return {
+          isValid,
+          isSourceConnected: isMsgConnected && isPulseConnected,
+          isScopeConnected,
+          isDecoderConnected: isDemodConnected,
+          isSpectrumConnected,
+          isClockConnected,
+          probedScheme: 'SAMPLING_PAM',
+          probedSignal: probedSignal || (this.lastSamplingType || 'natural'),
+          detectedSamplingType,
+          connectionsCount: this.connections.length,
+        };
+      }
+
       if (this.experimentId === 'am_modulation') {
         const present = new Set(this.connections.map(c => `${c.from}->${c.to}`));
         this.connections.forEach(c => present.add(`${c.to}->${c.from}`));

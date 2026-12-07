@@ -26,7 +26,7 @@
       this.showGrid = true;
       this.showBitMarkers = true;
 
-      // Operating Mode: 'digital' or 'am'
+      // Operating Mode: 'digital', 'am', or 'sampling'
       this.signalType = 'digital';
       this.displayMode = 'time'; // 'time' or 'xy' (Trapezoid mode)
 
@@ -39,6 +39,11 @@
 
       // AM Waveform Data
       this.amData = null;
+
+      // Sampling Theorem Waveform Data
+      this.samplingData = null;
+      this.samplingProbedSignal = 'natural';
+      this.samplingCh1Signal = 'message';
 
       // Animation & Phosphor
       this.sweepX = 0;
@@ -87,6 +92,15 @@
       this.draw();
     }
 
+    setSamplingData(samplingData, probedSignal = 'natural', ch1Signal = 'message') {
+      this.signalType = 'sampling';
+      this.samplingData = samplingData;
+      this.samplingProbedSignal = probedSignal || 'natural';
+      this.samplingCh1Signal = ch1Signal || 'message';
+      this.displayMode = 'time';
+      this.draw();
+    }
+
     setDisplayMode(mode) {
       this.displayMode = mode;
       this.draw();
@@ -131,6 +145,12 @@
         } else {
           this.drawAMWave(ctx, w, h);
         }
+        return;
+      }
+
+      // 1B. Sampling Theorem & PAM Mode
+      if (this.signalType === 'sampling' && this.samplingData) {
+        this.drawSamplingWave(ctx, w, h);
         return;
       }
 
@@ -279,6 +299,149 @@
       }
 
       // Beam Sweep Cursor
+      if (this.isRunning) {
+        ctx.strokeStyle = 'rgba(0, 255, 136, 0.35)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(this.sweepX, 0);
+        ctx.lineTo(this.sweepX, h);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    drawSamplingWave(ctx, w, h) {
+      if (!this.samplingData || !this.samplingData.timeWaveform) return;
+      const d = this.samplingData;
+      const tw = d.timeWaveform;
+      const numPts = tw.t.length;
+      if (numPts < 2) return;
+
+      const centerY = h / 2 + this.offsetY;
+      const maxV = this.samplingProbedSignal === 'pulse' ? 5.8 : Math.max(1.6, d.Ap * 1.45);
+      const scaleY = (h * 0.38) / maxV;
+      const stepX = w / (numPts - 1);
+
+      ctx.save();
+
+      // Zero baseline
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, centerY);
+      ctx.lineTo(w, centerY);
+      ctx.stroke();
+
+      // CH1: Message x(t) (or gating pulse if patched to CH1)
+      if (this.showCh1) {
+        const ch1Series = this.samplingCh1Signal === 'pulse' ? tw.gatingPulse : tw.message;
+        const ch1Scale = this.samplingCh1Signal === 'pulse' ? (h * 0.25) / 5.5 : scaleY;
+        const ch1Base = this.samplingCh1Signal === 'pulse' ? (centerY + h * 0.12) : centerY;
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash(this.samplingProbedSignal === 'message' ? [] : [5, 4]);
+        ctx.beginPath();
+        for (let i = 0; i < numPts; i++) {
+          const x = i * stepX;
+          const y = ch1Base - ch1Series[i] * ch1Scale;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // CH2: Selected PAM / Clock / Recovered waveform
+      if (this.showCh2) {
+        let ch2Series = tw.naturalPam;
+        let ch2Color = '#00ff88';
+        let ch2Label = 'CH2: NATURAL PAM s(t) = c(t)·x(t)';
+
+        if (this.samplingProbedSignal === 'flat_top') {
+          ch2Series = tw.flatTopPam;
+          ch2Color = '#00ff88';
+          ch2Label = 'CH2: FLAT-TOP PAM s(t) = x_δ(t)*h(t)';
+        } else if (this.samplingProbedSignal === 'sample_hold') {
+          ch2Series = tw.sampleHold;
+          ch2Color = '#c084fc';
+          ch2Label = 'CH2: SAMPLE & HOLD (ZERO-ORDER HOLD)';
+        } else if (this.samplingProbedSignal === 'recovered') {
+          ch2Series = tw.recovered;
+          ch2Color = d.isAliasing ? '#fb7185' : '#34d399';
+          ch2Label = d.isAliasing
+            ? `CH2: ALIASED LPF OUTPUT (f_alias = ${(d.fAlias / 1000).toFixed(2)} kHz)`
+            : `CH2: RECOVERED LPF OUTPUT (fm = ${(d.fm / 1000).toFixed(2)} kHz)`;
+        } else if (this.samplingProbedSignal === 'pulse') {
+          ch2Series = tw.gatingPulse;
+          ch2Color = '#facc15';
+          ch2Label = `CH2: GATING PULSE (fs = ${(d.fs / 1000).toFixed(2)} kHz)`;
+        } else if (this.samplingProbedSignal === 'message') {
+          ch2Series = tw.message;
+          ch2Color = '#38bdf8';
+          ch2Label = `CH2: MESSAGE SIGNAL (fm = ${(d.fm / 1000).toFixed(2)} kHz)`;
+        }
+
+        // Fill subtle area under PAM pulses for crisp hardware DSO appearance
+        if (['natural', 'flat_top', 'sample_hold'].includes(this.samplingProbedSignal)) {
+          ctx.fillStyle = this.samplingProbedSignal === 'sample_hold'
+            ? 'rgba(192, 132, 252, 0.14)'
+            : 'rgba(0, 255, 136, 0.14)';
+          ctx.beginPath();
+          ctx.moveTo(0, centerY);
+          for (let i = 0; i < numPts; i++) {
+            ctx.lineTo(i * stepX, centerY - ch2Series[i] * scaleY);
+          }
+          ctx.lineTo((numPts - 1) * stepX, centerY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.shadowColor = ch2Color;
+        ctx.shadowBlur = 7;
+        ctx.strokeStyle = ch2Color;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        for (let i = 0; i < numPts; i++) {
+          const x = i * stepX;
+          const y = centerY - ch2Series[i] * scaleY;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Also overlay reconstructed signal softly in amber when viewing PAM and aliasing occurs
+        if (['natural', 'flat_top', 'sample_hold'].includes(this.samplingProbedSignal) && d.isAliasing) {
+          ctx.strokeStyle = 'rgba(251, 113, 133, 0.9)';
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          for (let i = 0; i < numPts; i++) {
+            const x = i * stepX;
+            const y = centerY - tw.recovered[i] * scaleY;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Top HUD tags
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.fillStyle = ch2Color;
+        ctx.fillText(ch2Label, 12, h - 10);
+
+        if (d.isAliasing) {
+          ctx.fillStyle = '#fb7185';
+          ctx.fillText(`⚠ ALIASING: fs (${(d.fs/1000).toFixed(2)}k) < 2·fm (${(d.nyquistRate/1000).toFixed(2)}k) → f_alias = ${(d.fAlias/1000).toFixed(2)} kHz`, 12, 20);
+        } else {
+          ctx.fillStyle = '#34d399';
+          ctx.fillText(`✔ NYQUIST OK: fs = ${(d.fs/1000).toFixed(2)} kHz ≥ 2·fm = ${(d.nyquistRate/1000).toFixed(2)} kHz`, 12, 20);
+        }
+      }
+
       if (this.isRunning) {
         ctx.strokeStyle = 'rgba(0, 255, 136, 0.35)';
         ctx.lineWidth = 2;

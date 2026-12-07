@@ -3,11 +3,11 @@
    Imports modular styles and specifies global layouts
    ========================================================================== */
 
-@import url('theme.css');
-@import url('oscilloscope.css');
-@import url('workbench.css?v=17');
-@import url('tutor.css');
-@import url('whatif.css');
+@import url('theme.css?v=20');
+@import url('oscilloscope.css?v=20');
+@import url('workbench.css?v=20');
+@import url('tutor.css?v=20');
+@import url('whatif.css?v=20');
 
 /* Main App Shell Layout */
 .app-container {
